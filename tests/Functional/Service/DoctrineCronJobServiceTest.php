@@ -12,12 +12,15 @@ use MH1\CronBundle\Service\CronCommandHelperServiceInterface;
 use MH1\CronBundle\Service\CronJobLogServiceInterface;
 use MH1\CronBundle\Service\DoctrineCronJobService;
 use MH1\CronBundle\Tests\Functional\DatabaseTestCase;
+use MH1\CronBundle\Tests\Functional\SleepCallbackClock;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\LogLevel;
 use RuntimeException;
+use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Clock\Test\ClockSensitiveTrait;
 use Symfony\Component\ErrorHandler\BufferingLogger;
+use Symfony\Component\Lock\Exception\ExceptionInterface as LockException;
 use Symfony\Component\Lock\Key;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\PersistingStoreInterface;
@@ -113,6 +116,10 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
         self::assertSame([], $this->ids($this->service()->getScheduledJobs()));
     }
 
+    /**
+     * The command has released its lock, and the report is still open after the wait: the run was killed, and the job
+     * is judged by the run before it. Judged by the start of the killed run, it would not start.
+     */
     public function testStalledJobWhoseRunWasKilledStartsAgain(): void
     {
         self::mockTime('2026-12-11 23:11:00 UTC');
@@ -122,6 +129,68 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
         $this->store();
 
         self::assertSame([$job->getId()->toString()], $this->ids($this->service()->getScheduledJobs()));
+    }
+
+    /**
+     * @return iterable<string, array{string, bool}>
+     */
+    public static function provideEndTimesRecordedWhileTheServiceWaits(): iterable
+    {
+        // the start of the run, and the end of the run before it, would both have the 10:00 slot missed
+        yield 'an end after the last slot' => ['2026-12-11 10:29:59', false];
+        // the entity manager still holds the report without end time, unless it reads the report again
+        yield 'an end before the last slot' => ['2026-12-11 09:30:00', true];
+    }
+
+    /**
+     * The command has released its lock, and the runner that started it records the end time while the service waits.
+     * The job is judged by that end time.
+     */
+    #[DataProvider('provideEndTimesRecordedWhileTheServiceWaits')]
+    public function testStalledJobIsJudgedByTheEndTimeRecordedWhileTheServiceWaits(string $endTime, bool $expectedStarted): void
+    {
+        $job = $this->createJob('0 * * * *', true);
+        $this->createReport($job, '2026-12-11 08:00:00', '2026-12-11 08:05:00');
+        $open = $this->createReport($job, '2026-12-11 09:00:00', null);
+        $this->store();
+        $connection = $this->entityManager->getConnection();
+        // the runner writes the end in a process of its own, past this entity manager
+        Clock::set(new SleepCallbackClock(
+            new MockClock('2026-12-11 10:30:00 UTC'),
+            static function () use ($connection, $open, $endTime): void {
+                $connection->update('mh1_cron_job_report', ['end_time' => $endTime, 'exit_code' => 0], ['id' => $open->getId()]);
+            },
+        ));
+
+        self::assertCount($expectedStarted ? 1 : 0, $this->service()->getScheduledJobs());
+    }
+
+    public function testServiceWaitsLongerThanTheConfiguredCheckIntervalForTheEndTime(): void
+    {
+        $clock = self::mockTime('2026-12-11 23:11:00 UTC');
+        $job = $this->createJob('10 23 * * *', true);
+        $this->createReport($job, '2026-12-10 23:10:00', '2026-12-10 23:13:00');
+        $this->createReport($job, '2026-12-11 23:10:00', null);
+        $this->store();
+        $checkInterval = self::getContainer()->getParameter('cronjob.check_interval');
+        self::assertIsInt($checkInterval);
+
+        $this->service()->getScheduledJobs();
+
+        $waitedSeconds = (float) $clock->now()->format('U.u') - (float) new DateTimeImmutable('2026-12-11 23:11:00 UTC')->format('U.u');
+        self::assertGreaterThan($checkInterval / 1000, $waitedSeconds);
+    }
+
+    public function testStalledJobWithAFinishedLastRunIsDecidedWithoutWaiting(): void
+    {
+        $clock = self::mockTime('2026-12-11 23:11:00 UTC');
+        $job = $this->createJob('10 23 * * *', true);
+        $this->createReport($job, '2026-12-10 23:10:00', '2026-12-10 23:13:00');
+        $this->store();
+
+        $this->service()->getScheduledJobs();
+
+        self::assertSame('2026-12-11 23:11:00.000000', $clock->now()->format('Y-m-d H:i:s.u'));
     }
 
     /**
@@ -177,21 +246,30 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
         $this->store();
         $lockFactory = new LockFactory($this->failingStore($failingOperation));
         $logger = new BufferingLogger();
-        $lockFactory->setLogger($logger);
 
         $service = new DoctrineCronJobService(
             self::createStub(CronJobLogServiceInterface::class),
             $this->entityManager,
             new MockClock('2026-12-11 23:11:00 UTC'),
-            new CronCommandHelperService($lockFactory),
+            new CronCommandHelperService($lockFactory, 'second_'),
             $lockFactory,
             '',
             1000,
             'UTC',
+            logger: $logger,
         );
 
         self::assertSame([$due->getId()->toString()], $this->ids($service->getScheduledJobs()));
-        self::assertContains(LogLevel::NOTICE, array_column($logger->cleanLogs(), 0));
+        $logs = $logger->cleanLogs();
+        self::assertCount(1, $logs);
+        self::assertIsArray($logs[0]);
+        [$level, , $context] = $logs[0];
+        self::assertSame(LogLevel::ERROR, $level);
+        self::assertIsArray($context);
+        self::assertSame($stalled->getId()->toString(), $context['job'] ?? null);
+        self::assertSame('test:sleep', $context['command'] ?? null);
+        self::assertSame('second_test:sleep', $context['lock'] ?? null);
+        self::assertInstanceOf(LockException::class, $context['exception'] ?? null);
     }
 
     public function testStalledJobWhoseKilledRunCameAfterItsLastSlotIsNotStarted(): void

@@ -79,13 +79,21 @@ The runner looks at the job's last execution, the report that started last:
 
 - No report: the job is not started as a stalled one.
 - The report has an end time: the job is started when the schedule had a run between that end time and now.
-- The report has no end time: the run still goes on, or it was killed and never got one. While the lock that
-  `AbstractCronCommand` takes for the command is held, the run goes on and the job is not started. When the lock is
-  free, the run is gone, and the job is started when the schedule had a run between the latest end time of its
-  reports and now. When the lock store fails, the lock counts as held, and the lock component logs the failure.
+- The report has no end time: the runner has not recorded the end of that run (yet). While the lock that
+  `AbstractCronCommand` takes for the command is held, the run goes on and the job is not started. A free lock means
+  the command has ended, but the runner that started it records the end only at its next check of its processes,
+  up to `check_interval` later. So the runner waits twice `check_interval` and reads the report again. With an end
+  time by then, the job is judged by it as above. Still without one, the run was killed, and the job is started when
+  the schedule had a run between the latest end time of its reports and now.
 
-A command that does not extend `AbstractCronCommand` takes no lock, so a report of it without end time never holds
-the job back.
+A command that does not extend `AbstractCronCommand` takes no lock, so a report of it without end time holds the job
+back only for that wait.
+
+When the lock store fails, the lock counts as held and the job is not started. A store that throws, such as `flock`
+in a directory that is not writable or a store whose server is down, is logged as an error with the job id, the
+command, the lock name and the exception, through the `Psr\Log\LoggerInterface` service. The `semaphore` store
+reports a semaphore it cannot get as a lock that someone else holds: the job waits as for a run that goes on, and
+the lock component logs only that the lock is held.
 
 ## Installation
 
@@ -183,7 +191,8 @@ mh1_cron:
     php_executable_path: null # use a custom path to php executable. e.g. /usr/local/php/bin/php
 ```
 
-The runner takes the current time from the service `Psr\Clock\ClockInterface`, which FrameworkBundle provides.
+The runner takes the current time from the service `Symfony\Component\Clock\ClockInterface`, which FrameworkBundle
+provides, and waits for the end of a stalled job's run through it.
 
 #### Custom job service
 
@@ -252,24 +261,40 @@ mh1_cron:
 
 - PHP 8.5, Symfony 7.4, Doctrine ORM 3.8, DBAL 4.6 and DoctrineBundle 3.4 are required. PHP 8.2 to 8.4,
   Symfony 6.4, ORM 2 and DoctrineBundle 2 are no longer supported.
-- `MH1\CronBundle\Helper\DateTimeHelper` is removed. The services take the current time from a
-  `Psr\Clock\ClockInterface`, a new constructor argument: `AbstractCronJobService::__construct()` takes it second
-  and `DoctrineCronJobService::__construct()` third, after the entity manager. `DoctrineCronJobLogService` takes it
-  after the entity manager. Autowiring passes FrameworkBundle's clock.
+- `MH1\CronBundle\Helper\DateTimeHelper` is removed. The services take the current time from a clock, a new
+  constructor argument: `AbstractCronJobService::__construct()` takes a `Symfony\Component\Clock\ClockInterface`
+  second and `DoctrineCronJobService::__construct()` third, after the entity manager, and they also wait through it.
+  `DoctrineCronJobLogService` takes a `Psr\Clock\ClockInterface` after the entity manager. Autowiring passes
+  FrameworkBundle's clock.
 - `DoctrineCronJobService::__construct()` also takes the `CronCommandHelperServiceInterface` and the
-  `Symfony\Component\Lock\LockFactory` after the clock, to check the lock of a run without end time.
+  `Symfony\Component\Lock\LockFactory` after the clock, to check the lock of a run without end time, and an optional
+  `Psr\Log\LoggerInterface` last, which autowiring fills with the application's logger.
+- `CronJobProcess::__construct()` calls its second parameter `$report` instead of `$log`, which matters to callers
+  that pass it by name.
+- `Mh1CronJobReportRepository::findLastExecutionByJob()` orders by start time and returns the report that started
+  last, which can be one without end time; 2.x ordered by end time. The new `findLastFinishedExecutionByJob()` returns
+  the report that ended last.
+- The `cronJob` association of `Mh1CronJobReport` names its inverse side `reports`, the field `Mh1CronJob` has,
+  instead of the missing `cronJobReports`, so `doctrine:schema:validate` passes. The database schema does not change.
+- The package no longer contains `config/bundles.php` and `config/packages/doctrine.yaml`. The extension adds the
+  Doctrine mapping and types without them; an application that referenced either file drops the reference.
 - The report times `startTime` and `endTime` are mapped to the bundle's type `mh1_cron_utc_datetime` instead of
-  `datetime`. It stores UTC and reads UTC back, whatever the application maps `datetime` to and whatever PHP's
-  default time zone, and declares the same `DATETIME` column, so the schema does not change.
-- A stalled job is no longer started again while its last run still goes on. A report without end time counts as
-  a run that goes on while its command's lock is held; with the lock free, for example after the run was killed or
-  for a command that does not extend `AbstractCronCommand`, the job is judged by the latest end time of its
-  reports. See [Stalled job executions](#stalled-job-executions).
+  `datetime`, with the same `DATETIME` column, so the schema does not change. Doctrine writes and hydrates them in
+  UTC, whatever the application maps `datetime` to and whatever PHP's default time zone. A DQL parameter compared
+  with them is converted with the type it is given: without one, as in a cleanup that deletes the reports older than
+  a date, a `DateTime` goes through the application's `datetime` type and a `DateTimeImmutable` through
+  `datetime_immutable`. Give such a parameter the type `mh1_cron_utc_datetime` to compare in UTC.
+- A stalled job is no longer started while its last run still goes on. A report without end time counts as a run
+  that goes on while its command's lock is held. With the lock free, the runner waits twice `check_interval` for the
+  runner that started the run to record its end, and judges the job by that end time; a report still without one,
+  after a killed run or for a command that does not extend `AbstractCronCommand`, leaves the job to be judged by the
+  latest end time of its reports. See [Stalled job executions](#stalled-job-executions).
 - `Mh1CronJobReport` belongs to an `Mh1CronJob`: its constructor and `setCronJob()` throw an
   `InvalidArgumentException` for any other `CronJobInterface`.
 - The classes declare native types, and their subclasses must match them: the properties of `Mh1CronJob`,
-  `Mh1CronJobReport` and `AbstractCronJobService` are typed and the latter's readonly, `AbstractCronCommand` has a
-  readonly `CronCommandHelperServiceInterface $helperService` and an `int` constant `SKIPPED`.
+  `Mh1CronJobReport` and `AbstractCronJobService` are typed and the latter's readonly, with `$checkInterval`
+  protected; `AbstractCronCommand` has a readonly `CronCommandHelperServiceInterface $helperService` and an `int`
+  constant `SKIPPED`.
 - These classes are final: `MH1CronBundle`, `MH1CronExtension`, `Configuration`, `CronRunCommand`,
   `CronJobProcess`, `Mh1CronJobRepository`, `Mh1CronJobReportRepository`, `CronCommandHelperService`,
   `DoctrineCronJobService` and `DoctrineCronJobLogService`.

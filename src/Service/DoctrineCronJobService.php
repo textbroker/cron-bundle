@@ -12,7 +12,9 @@ use MH1\CronBundle\Entity\Mh1CronJobReport;
 use MH1\CronBundle\Model\CronJobInterface;
 use MH1\CronBundle\Repository\Mh1CronJobReportRepository;
 use MH1\CronBundle\Repository\Mh1CronJobRepository;
-use Psr\Clock\ClockInterface;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
+use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Lock\Exception\ExceptionInterface as LockException;
 use Symfony\Component\Lock\LockFactory;
 
@@ -28,6 +30,7 @@ final class DoctrineCronJobService extends AbstractCronJobService
         int $checkInterval,
         ?string $executionTimeZone = null,
         ?string $phpExecutablePath = null,
+        private readonly LoggerInterface $logger = new NullLogger(),
     ) {
         parent::__construct($cronJobLogService, $clock, $consolePath, $checkInterval, $executionTimeZone, $phpExecutablePath);
     }
@@ -46,10 +49,14 @@ final class DoctrineCronJobService extends AbstractCronJobService
 
     /**
      * A job that is not due runs if it is set to execute stalled runs and its schedule had a run between an end time
-     * and the given time. That end time is the one of the execution that started last. An execution without end time
-     * either still runs or was killed: while the lock its command takes is held, the job does not run; when the lock
-     * is free, the run is gone and the end time is the latest one of all its executions. Commands that do not extend
-     * AbstractCronCommand take no lock, so for them an execution without end time counts as gone.
+     * and the given time. That end time is the one of the execution that started last.
+     *
+     * An execution without end time is one whose end the runner has not recorded (yet). While the lock its command
+     * takes is held, the run goes on and the job does not run. A free lock means the command has ended, and the runner
+     * that started it records the end at its next check of its processes, so the report is read again once that check
+     * had its time. Still without end time then, the run was killed, and the end time is the latest one of all the
+     * executions of the job. Commands that do not extend AbstractCronCommand take no lock, so a run of theirs that
+     * goes on is treated the same way.
      */
     #[\Override]
     protected function shouldJobRun(CronJobInterface $job, ?DateTimeInterface $dateTime = null): bool
@@ -73,11 +80,12 @@ final class DoctrineCronJobService extends AbstractCronJobService
 
         $lastEndTime = $lastExecution->getEndTime();
         if ($lastEndTime === null) {
-            if ($this->isCommandLocked($job->getCommand())) {
+            if ($this->isCommandLocked($job)) {
                 return false;
             }
 
-            $lastEndTime = $reportRepository->findLastFinishedExecutionByJob($job)?->getEndTime();
+            $lastEndTime = $this->waitForEndTime($lastExecution)
+                ?? $reportRepository->findLastFinishedExecutionByJob($job)?->getEndTime();
             if ($lastEndTime === null) {
                 return false;
             }
@@ -89,23 +97,44 @@ final class DoctrineCronJobService extends AbstractCronJobService
     }
 
     /**
-     * Whether a process holds the lock that AbstractCronCommand::execute() takes for the command. A lock store that
-     * fails counts as held, as the command could not take the lock either; the lock component logs the failure. The
-     * lock is released here and not on destruction, which would call the failing store again outside this check.
+     * Whether a process holds the lock that AbstractCronCommand::execute() takes for the command of the job. A lock
+     * store that throws counts as held, as the command could not take the lock either. The lock is released here and
+     * not on destruction, which would call the failing store again outside this check.
      */
-    private function isCommandLocked(string $command): bool
+    private function isCommandLocked(Mh1CronJob $job): bool
     {
-        $lock = $this->lockFactory->createLock($this->commandHelperService->getLockName($command), autoRelease: false);
+        $lockName = $this->commandHelperService->getLockName($job->getCommand());
+        $lock = $this->lockFactory->createLock($lockName, autoRelease: false);
         try {
             if (!$lock->acquire()) {
                 return true;
             }
 
             $lock->release();
-        } catch (LockException) {
+        } catch (LockException $exception) {
+            $this->logger->error('The lock store failed, so the cron job {command} is not started as a stalled job', [
+                'job' => $job->getId()->toString(),
+                'command' => $job->getCommand(),
+                'lock' => $lockName,
+                'exception' => $exception,
+            ]);
+
             return true;
         }
 
         return false;
+    }
+
+    /**
+     * The end time of the report once the runner that started its command has had the time to record it: up to one
+     * check interval until the runner's next check, and one more for writing the end. The report is refreshed, as the
+     * entity manager would otherwise return the instance it already holds.
+     */
+    private function waitForEndTime(Mh1CronJobReport $report): ?DateTimeInterface
+    {
+        $this->clock->sleep(2 * $this->checkInterval / 1_000_000);
+        $this->entityManager->refresh($report);
+
+        return $report->getEndTime();
     }
 }

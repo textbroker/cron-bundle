@@ -9,7 +9,7 @@ use DateTimeInterface;
 use InvalidArgumentException;
 use MH1\CronBundle\Model\CronJobInterface;
 use MH1\CronBundle\Model\CronJobProcess;
-use Psr\Clock\ClockInterface;
+use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Process\Exception\RuntimeException;
 use Symfony\Component\Process\Process;
@@ -19,7 +19,7 @@ abstract class AbstractCronJobService implements CronJobServiceInterface
     /**
      * microseconds
      */
-    private readonly int $checkInterval;
+    protected readonly int $checkInterval;
 
     protected readonly string $executionTimeZone;
 

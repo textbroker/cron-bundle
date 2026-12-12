@@ -15,6 +15,7 @@
     "doctrine/doctrine-bundle": "^3.4",
     "doctrine/orm": "^3.8",
     "dragonmantank/cron-expression": "^3.6",
+    "psr/log": "^3.0",
     "ramsey/uuid": "^4.9",
     "ramsey/uuid-doctrine": "^2.1",
     "symfony/clock": "^7.4",
