@@ -194,6 +194,69 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
     }
 
     /**
+     * The run took 80 minutes. From its start, the 10:00 slot was missed; from its end, the next slot is 11:00.
+     */
+    public function testLongRunIsJudgedByItsEndTime(): void
+    {
+        self::mockTime('2026-12-11 10:30:00 UTC');
+        $job = $this->createJob('0 * * * *', true);
+        $this->createReport($job, '2026-12-11 09:00:00', '2026-12-11 10:20:00');
+        $this->store();
+
+        self::assertSame([], $this->ids($this->service()->getScheduledJobs()));
+    }
+
+    /**
+     * Two runs overlap, as runs of a command that takes no lock can. The one that started last ended at 10:05, so the
+     * 10:15 slot was missed; the one that ended last, at 10:20, would have the next slot at 11:15.
+     */
+    public function testRunThatStartedLastDecidesWhenRunsOverlap(): void
+    {
+        self::mockTime('2026-12-11 10:30:00 UTC');
+        $job = $this->createJob('15 * * * *', true);
+        $this->createReport($job, '2026-12-11 09:00:00', '2026-12-11 10:20:00');
+        $this->createReport($job, '2026-12-11 10:00:00', '2026-12-11 10:05:00');
+        $this->store();
+
+        self::assertSame([$job->getId()->toString()], $this->ids($this->service()->getScheduledJobs()));
+    }
+
+    /**
+     * @return iterable<string, array{string, bool}>
+     */
+    public static function provideStalledTimeZones(): iterable
+    {
+        yield 'the schedule in UTC' => ['UTC', false];
+        yield 'the schedule in Berlin' => ['Europe/Berlin', true];
+    }
+
+    /**
+     * The last run ended at 01:30 UTC. Read in UTC, the next slot is 01:00 UTC, half an hour after now; read in
+     * Berlin, it is 01:00 in Berlin, 00:00 UTC in winter, half an hour before now.
+     */
+    #[DataProvider('provideStalledTimeZones')]
+    public function testStalledScheduleIsReadInTheExecutionTimeZone(string $executionTimeZone, bool $expectedStarted): void
+    {
+        $job = $this->createJob('0 1 * * *', true);
+        $this->createReport($job, '2026-12-10 01:00:00', '2026-12-10 01:30:00');
+        $this->store();
+
+        $lockFactory = new LockFactory(new InMemoryStore());
+        $service = new DoctrineCronJobService(
+            self::createStub(CronJobLogServiceInterface::class),
+            $this->entityManager,
+            new MockClock('2026-12-11 00:30:00 UTC'),
+            new CronCommandHelperService($lockFactory),
+            $lockFactory,
+            '',
+            1000,
+            $executionTimeZone,
+        );
+
+        self::assertCount($expectedStarted ? 1 : 0, $service->getScheduledJobs());
+    }
+
+    /**
      * @return iterable<string, array{string, bool}>
      */
     public static function provideLockPrefixes(): iterable

@@ -19,18 +19,39 @@ final class Mh1CronJobReportRepositoryTest extends DatabaseTestCase
         self::assertNull($this->repository()->findLastExecutionByJob($this->reloadJob($job->getId())));
     }
 
-    public function testLastExecutionIsTheLatestFinishedOne(): void
+    /**
+     * The run that started first ended last.
+     */
+    public function testLastExecutionIsTheOneThatStartedLast(): void
     {
         $job = $this->createJob('10 23 * * *', true);
-        $this->createReport($job, '2026-12-09 23:10:00', '2026-12-09 23:12:00');
-        $latest = $this->createReport($job, '2026-12-10 23:10:00', '2026-12-10 23:13:00');
+        $this->createReport($job, '2026-12-09 23:10:00', '2026-12-11 01:00:00');
+        $startedLast = $this->createReport($job, '2026-12-10 23:10:00', '2026-12-10 23:13:00');
         $this->createReport($this->createJob('10 23 * * *', true), '2026-12-11 23:10:00', '2026-12-11 23:13:00');
         $this->store();
 
         $lastExecution = $this->repository()->findLastExecutionByJob($this->reloadJob($job->getId()));
 
         self::assertNotNull($lastExecution);
-        self::assertSame($latest->getId(), $lastExecution->getId());
+        self::assertSame($startedLast->getId(), $lastExecution->getId());
+    }
+
+    /**
+     * The open run started last, and of the finished ones the one that started first ended last.
+     */
+    public function testLastFinishedExecutionIsTheOneThatEndedLast(): void
+    {
+        $job = $this->createJob('10 23 * * *', true);
+        $endedLast = $this->createReport($job, '2026-12-09 23:10:00', '2026-12-11 01:00:00');
+        $this->createReport($job, '2026-12-10 23:10:00', '2026-12-10 23:13:00');
+        $this->createReport($job, '2026-12-11 23:10:00', null);
+        $this->createReport($this->createJob('10 23 * * *', true), '2026-12-11 23:10:00', '2026-12-12 23:13:00');
+        $this->store();
+
+        $lastFinished = $this->repository()->findLastFinishedExecutionByJob($this->reloadJob($job->getId()));
+
+        self::assertNotNull($lastFinished);
+        self::assertSame($endedLast->getId(), $lastFinished->getId());
     }
 
     public function testLastExecutionIsTheRunningOne(): void

@@ -52,13 +52,28 @@ final class CronRunCommandTest extends DatabaseTestCase
         self::assertStringContainsString('released', (string) $reports[0]->getOutput());
     }
 
+    public function testFailingJobIsReportedWithItsExitCode(): void
+    {
+        $job = $this->createJob('* * * * *', false)->setCommand('test:missing');
+        $this->store();
+
+        $tester = new CommandTester(new Application(self::$kernel ?? self::bootKernel())->find('mh1:cron:run'));
+
+        self::assertSame(Command::SUCCESS, $tester->execute([]));
+        $reports = $this->findReports($job->getId());
+        self::assertCount(1, $reports);
+        self::assertSame(Command::FAILURE, $reports[0]->getExitCode());
+        self::assertNotNull($reports[0]->getEndTime());
+        self::assertStringContainsString('Command "test:missing" is not defined.', (string) $reports[0]->getOutput());
+    }
+
     /**
-     * The job missed its slot on 1 January, so the first runner starts it. The second runner comes while that run
+     * The job missed its slot half an hour ago, so the first runner starts it. The second runner comes while that run
      * still goes on, and must not start the job a second time.
      */
     public function testStalledJobIsNotStartedAgainWhileItRuns(): void
     {
-        $job = $this->createJob('0 0 1 1 *', true);
+        $job = $this->createJob($this->scheduleHalfAnHourAway(), true);
         $this->createReport($job, '2025-06-01 10:00:00', '2025-06-01 10:03:00');
         $this->store();
 
@@ -85,7 +100,7 @@ final class CronRunCommandTest extends DatabaseTestCase
         self::assertSame(0, $reports[1]->getExitCode());
         self::assertStringContainsString('released', (string) $reports[1]->getOutput());
 
-        // the run has finished, and the next slot is next year
+        // the run has finished, and the next slot is half an hour away
         $this->runner()->mustRun();
         self::assertSame(1, $this->countStarts());
         self::assertCount(2, $this->findReports($job->getId()));
@@ -98,7 +113,7 @@ final class CronRunCommandTest extends DatabaseTestCase
      */
     public function testStalledJobWhoseRunWasKilledStartsAgain(): void
     {
-        $job = $this->createJob('0 0 1 1 *', true);
+        $job = $this->createJob($this->scheduleHalfAnHourAway(), true);
         $this->createReport($job, '2025-06-01 10:00:00', '2025-06-01 10:03:00');
         $this->store();
 
@@ -131,6 +146,15 @@ final class CronRunCommandTest extends DatabaseTestCase
         self::assertNull($reports[1]->getEndTime());
         self::assertSame(0, $reports[2]->getExitCode());
         self::assertStringContainsString('released', (string) $reports[2]->getOutput());
+    }
+
+    /**
+     * A schedule with one slot an hour, half an hour away from now on both sides, so that the job is never due while
+     * the test runs. The runner processes read the time of day, which the test cannot mock.
+     */
+    private function scheduleHalfAnHourAway(): string
+    {
+        return \sprintf('%d * * * *', ((int) gmdate('i') + 30) % 60);
     }
 
     /**
