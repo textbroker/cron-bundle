@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace MH1\CronBundle\Tests\Unit\Command;
@@ -9,17 +10,17 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
 
-class CronRunCommandTest extends TestCase
+final class CronRunCommandTest extends TestCase
 {
     public function testExecute(): void
     {
         $cronJobService = $this->createMock(CronJobServiceInterface::class);
-        $cronJobService->expects(self::once())->method('execute')
-        ;
+        $cronJobService->expects(self::once())->method('execute');
         $command = new CronRunCommand($cronJobService);
 
         $commandTester = new CommandTester($command);
         $commandTester->execute([]);
+
         self::assertSame(Command::SUCCESS, $commandTester->getStatusCode());
     }
 }

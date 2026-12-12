@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace MH1\CronBundle\Service;
@@ -8,32 +9,17 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\LockInterface;
 
-class CronCommandHelperService implements CronCommandHelperServiceInterface
+final class CronCommandHelperService implements CronCommandHelperServiceInterface
 {
-    /**
-     * @var string
-     */
-    private $lockPrefix;
+    private ?LockInterface $lock = null;
 
-    /**
-     * @var LockFactory
-     */
-    private $lockFactory;
-
-    /**
-     * @var LockInterface
-     */
-    private $lock;
-
-    public function __construct(LockFactory $lockFactory, string $lockPrefix = '')
-    {
-        $this->lockPrefix = $lockPrefix;
-        $this->lockFactory = $lockFactory;
+    public function __construct(
+        private readonly LockFactory $lockFactory,
+        private readonly string $lockPrefix = '',
+    ) {
     }
 
-    /**
-     * @inheritDoc
-     */
+    #[\Override]
     public function trackCommandIsLocked(OutputInterface $output, string $name): int
     {
         $output->writeln('The command is already running in another process.');
@@ -41,30 +27,21 @@ class CronCommandHelperService implements CronCommandHelperServiceInterface
         return AbstractCronCommand::SKIPPED;
     }
 
-    /**
-     * @inheritDoc
-     */
+    #[\Override]
     public function lockCommand(string $name): bool
     {
         $this->lock = $this->lockFactory->createLock($this->getLockName($name));
+
         return $this->lock->acquire();
     }
 
-    /**
-     * @inheritDoc
-     */
+    #[\Override]
     public function releaseCommand(): void
     {
-        if ($this->lock === null) {
-            return;
-        }
-
-        $this->lock->release();
+        $this->lock?->release();
     }
 
-    /**
-     * @inheritDoc
-     */
+    #[\Override]
     public function getLockName(string $name): string
     {
         return $this->lockPrefix . $name;

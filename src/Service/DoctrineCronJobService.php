@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace MH1\CronBundle\Service;
@@ -6,81 +7,67 @@ namespace MH1\CronBundle\Service;
 use Cron\CronExpression;
 use DateTimeInterface;
 use Doctrine\ORM\EntityManagerInterface;
-use Exception;
 use MH1\CronBundle\Entity\Mh1CronJob;
 use MH1\CronBundle\Entity\Mh1CronJobReport;
-use MH1\CronBundle\Helper\DateTimeHelper;
 use MH1\CronBundle\Model\CronJobInterface;
 use MH1\CronBundle\Repository\Mh1CronJobReportRepository;
 use MH1\CronBundle\Repository\Mh1CronJobRepository;
+use Psr\Clock\ClockInterface;
 
-class DoctrineCronJobService extends AbstractCronJobService
+final class DoctrineCronJobService extends AbstractCronJobService
 {
-    /**
-     * @var EntityManagerInterface
-     */
-    private $entityManager;
-
-    /**
-     * @inheritDoc
-     */
     public function __construct(
         CronJobLogServiceInterface $cronJobLogService,
-        EntityManagerInterface     $entityManager,
-        string                     $consolePath,
-        int                        $checkInterval,
-        ?string                    $executionTimeZone = null,
-        ?string                    $phpExecutablePath = null
+        private readonly EntityManagerInterface $entityManager,
+        ClockInterface $clock,
+        string $consolePath,
+        int $checkInterval,
+        ?string $executionTimeZone = null,
+        ?string $phpExecutablePath = null,
     ) {
-        $this->entityManager = $entityManager;
-        parent::__construct($cronJobLogService, $consolePath, $checkInterval, $executionTimeZone, $phpExecutablePath);
+        parent::__construct($cronJobLogService, $clock, $consolePath, $checkInterval, $executionTimeZone, $phpExecutablePath);
     }
 
     /**
-     * @inheritDoc
+     * @return list<Mh1CronJob>
      */
+    #[\Override]
     public function getEnabledJobs(): array
     {
         /** @var Mh1CronJobRepository $repository */
         $repository = $this->entityManager->getRepository(Mh1CronJob::class);
+
         return $repository->findEnabledJobs();
     }
 
     /**
-     * @param CronJobInterface       $job
-     * @param DateTimeInterface|null $dateTime
-     *
-     * @return bool
-     * @throws Exception
+     * A job that is not due runs if it is set to execute stalled runs and the schedule had a run between the end of
+     * its last execution and the given time.
      */
+    #[\Override]
     protected function shouldJobRun(CronJobInterface $job, ?DateTimeInterface $dateTime = null): bool
     {
-        $dateTime = $dateTime ?? DateTimeHelper::getUTCDateTime();
+        $dateTime ??= $this->clock->now();
 
         if (parent::shouldJobRun($job, $dateTime)) {
             return true;
         }
 
-        // job should be an entity and configured as execute on stalled
-        if (!($job instanceof Mh1CronJob && $job->isExecuteStalled())) {
+        if (!$job instanceof Mh1CronJob || !$job->isExecuteStalled()) {
             return false;
         }
 
         /** @var Mh1CronJobReportRepository $reportRepository */
         $reportRepository = $this->entityManager->getRepository(Mh1CronJobReport::class);
+        $lastEndTime = $reportRepository->findLastExecutionByJob($job)?->getEndTime();
 
-        // get the last execution of the cronjob
-        $lastExecution = $reportRepository->findLastExecutionByJob($job);
-
-        // if no last execution or no last finished execution found
-        if ($lastExecution === null || $lastExecution->getEndTime() === null) {
+        // no execution yet, or the last one has not finished
+        if ($lastEndTime === null) {
             return false;
         }
 
         $cron = new CronExpression($job->getSchedule());
-        $nextRunDate = $cron->getNextRunDate($lastExecution->getEndTime(), 0, false, $this->executionTimeZone);
 
-        // check if the next runtime is before the current checking time
-        return $nextRunDate <= $dateTime;
+        return $cron->getNextRunDate($lastEndTime, 0, false, $this->executionTimeZone) <= $dateTime;
     }
 }

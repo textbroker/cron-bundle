@@ -1,14 +1,15 @@
-[![CI](https://github.com/m-h-1/cron-bundle/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/m-h-1/cron-bundle/actions/workflows/ci.yml)
-![coverage](./docs/coverage_badge.svg)
-
 # cron-bundle
 
-Simple Symfony bundle to schedule commands.
-Uses [symfony/lock](https://symfony.com/doc/current/components/lock.html) to make sure a specific command can't run more than once at the same time. 
+Simple Symfony bundle to schedule commands. The jobs are rows of a database table, and `bin/console mh1:cron:run`,
+started every minute by cron, runs the ones that are due.
+Uses [symfony/lock](https://symfony.com/doc/current/components/lock.html) to make sure a specific command can't run more than once at the same time.
 Different commands are executed in parallel.
+
+This is Textbroker's fork of [m-h-1/cron-bundle](https://github.com/m-h-1/cron-bundle) and keeps its package name.
 
 ## TOC
 
+* [Requirements](#requirements)
 * [Usage](#usage)
   * [Register new job](#register-new-job)
   * [Execute jobs](#execute-jobs)
@@ -19,7 +20,14 @@ Different commands are executed in parallel.
   * [Step 3: Create DB tables](#step-3-create-db-tables)
   * [Step 4: Add to crontab](#step-4-add-to-crontab)
 * [Config](#config)
+* [Upgrading from 2.x](#upgrading-from-2x)
+* [Development](#development)
 
+## Requirements
+
+- PHP 8.5 or later
+- Symfony 7.4 with FrameworkBundle
+- Doctrine ORM 3.8+, DBAL 4.6+ and DoctrineBundle 3.4+
 
 ## Usage
 
@@ -36,16 +44,23 @@ VALUES ('d63a6a70-0b56-4b0d-bdfb-06e4c7e7a2eb', 'Symfony Help Command', 'display
 |`id`|uuidv4|
 |`title`|Title of the command|
 |`description`|Optional description|
-|`command`|Executable Symfony command name|
+|`command`|Name of the Symfony command, without options or arguments: the runner passes the whole value as one argument|
 |`enabled`|TRUE/1 if job should be enabled for execution, otherwise FALSE/0|
 |`schedule`|Crontab style schedule [help](https://crontab.guru/)|
 |`execute_stalled`|[see](#stalled-job-executions)|
+
+A command that extends `MH1\CronBundle\Command\AbstractCronCommand` and implements `executeCronCommand()` holds a
+lock while it runs. Another instance started at the same time exits with `AbstractCronCommand::SKIPPED` (19)
+instead.
 
 ### Execute jobs
 
 ```console
 $ bin/console mh1:cron:run
 ```
+
+The runner starts every due job as a process of its own, writes a report row to `mh1_cron_job_report` at the start
+and at the end of each, and returns when all of them have finished. The report times are in UTC.
 
 ### Stalled job executions
 
@@ -64,8 +79,19 @@ If `executeStalled` (`execute_stalled` DB column) is set to true, the job will b
 
 ### Step 1: Download the Bundle
 
-```console
-$ composer require m-h-1/cron-bundle
+The fork is not on Packagist: add its GitHub repository to the repositories in your composer.json, otherwise
+Composer installs the upstream package of the same name.
+
+```json
+"repositories": [
+    {
+        "type": "vcs",
+        "url": "https://github.com/textbroker/cron-bundle.git"
+    }
+],
+"require": {
+    "m-h-1/cron-bundle": "^3.0"
+}
 ```
 
 ### Step 2: Enable the Bundle
@@ -75,9 +101,14 @@ $ composer require m-h-1/cron-bundle
 
 return [
     // ...
+    Symfony\Bundle\FrameworkBundle\FrameworkBundle::class => ['all' => true],
+    Doctrine\Bundle\DoctrineBundle\DoctrineBundle::class => ['all' => true],
     MH1\CronBundle\MH1CronBundle::class => ['all' => true],
 ];
 ```
+
+The bundle adds its entity mapping and the Doctrine types `uuid` and `mh1_cron_utc_datetime` to the DoctrineBundle
+configuration.
 
 ### Step 3: Create DB Tables
 
@@ -136,11 +167,15 @@ mh1_cron:
     log_service: null # override logging service
     check_interval: 1000 # milliseconds to wait between the checks if a process is running (must be greater than 1)
     execution_time_zone: null # use a custom time zone for job scheduling, the default is the PHP default timezone
-    lock_prefix: '' # use a prefix for cronjob logging, the default is empty string
+    lock_prefix: '' # prefix of the lock names, the default is empty string
     php_executable_path: null # use a custom path to php executable. e.g. /usr/local/php/bin/php
 ```
 
+The runner takes the current time from the service `Psr\Clock\ClockInterface`, which FrameworkBundle provides.
+
 #### Custom job service
+
+A custom job service extends `MH1\CronBundle\Service\AbstractCronJobService`.
 
 ```yaml
 # config/packages/mh1_cron.yaml
@@ -200,3 +235,35 @@ mh1_cron:
 mh1_cron:
     php_executable_path: '/usr/local/php/bin/php'
 ```
+
+## Upgrading from 2.x
+
+- PHP 8.5, Symfony 7.4, Doctrine ORM 3.8, DBAL 4.6 and DoctrineBundle 3.4 are required. PHP 8.2 to 8.4,
+  Symfony 6.4, ORM 2 and DoctrineBundle 2 are no longer supported.
+- `MH1\CronBundle\Helper\DateTimeHelper` is removed. The services take the current time from a
+  `Psr\Clock\ClockInterface`, a new constructor argument: `AbstractCronJobService::__construct()` takes it second
+  and `DoctrineCronJobService::__construct()` third, after the entity manager. `DoctrineCronJobLogService` takes it
+  after the entity manager. Autowiring passes FrameworkBundle's clock.
+- The report times `startTime` and `endTime` are mapped to the bundle's type `mh1_cron_utc_datetime` instead of
+  `datetime`. It stores UTC and reads UTC back, whatever the application maps `datetime` to and whatever PHP's
+  default time zone, and declares the same `DATETIME` column, so the schema does not change.
+- `Mh1CronJobReport` belongs to an `Mh1CronJob`: its constructor and `setCronJob()` throw an
+  `InvalidArgumentException` for any other `CronJobInterface`.
+- The classes declare native types, and their subclasses must match them: the properties of `Mh1CronJob`,
+  `Mh1CronJobReport` and `AbstractCronJobService` are typed and the latter's readonly, `AbstractCronCommand` has a
+  readonly `CronCommandHelperServiceInterface $helperService` and an `int` constant `SKIPPED`.
+- These classes are final: `MH1CronBundle`, `MH1CronExtension`, `Configuration`, `CronRunCommand`,
+  `CronJobProcess`, `Mh1CronJobRepository`, `Mh1CronJobReportRepository`, `CronCommandHelperService`,
+  `DoctrineCronJobService` and `DoctrineCronJobLogService`.
+
+## Development
+
+```bash
+composer update
+vendor/bin/phpstan analyse
+vendor/bin/rector process --dry-run
+vendor/bin/phpunit
+```
+
+The functional tests run the bundle in `tests/Functional/TestKernel.php` on an SQLite file, and start jobs through
+`tests/Functional/bin/console`.

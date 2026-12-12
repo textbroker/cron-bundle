@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace MH1\CronBundle\Command;
@@ -9,34 +10,18 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
- * Helper class to block commands from running multiple times in parallel
- * logs error if the command is executed while another instance of this command is running
+ * Only one instance of the command runs at a time, guarded by a lock. Another instance exits with SKIPPED instead.
  */
 abstract class AbstractCronCommand extends Command
 {
-    public const SKIPPED = 19;
+    public const int SKIPPED = 19;
 
-    /**
-     * @var CronCommandHelperServiceInterface
-     */
-    protected $helperService;
-
-    /**
-     * @param CronCommandHelperServiceInterface $helperService
-     * @param string|null                       $name
-     */
-    public function __construct(CronCommandHelperServiceInterface $helperService, ?string $name = null)
+    public function __construct(protected readonly CronCommandHelperServiceInterface $helperService, ?string $name = null)
     {
         parent::__construct($name);
-        $this->helperService = $helperService;
     }
 
-    /**
-     * @param InputInterface  $input
-     * @param OutputInterface $output
-     *
-     * @return int
-     */
+    #[\Override]
     final protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $name = $this->getName() ?? '';
@@ -48,11 +33,5 @@ abstract class AbstractCronCommand extends Command
         return $this->helperService->trackCommandIsLocked($output, $name);
     }
 
-    /**
-     * @param InputInterface  $input
-     * @param OutputInterface $output
-     *
-     * @return int
-     */
     abstract protected function executeCronCommand(InputInterface $input, OutputInterface $output): int;
 }
