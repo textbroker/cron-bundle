@@ -82,9 +82,9 @@ The runner looks at the job's last execution, the report that started last:
 - The report has no end time: the runner has not recorded the end of that run (yet). While the lock that
   `AbstractCronCommand` takes for the command is held, the run goes on and the job is not started. A free lock means
   the command has ended, but the runner that started it records the end only at its next check of its processes,
-  up to `check_interval` later. So the runner waits twice `check_interval` and reads the report again. With an end
-  time by then, the job is judged by it as above. Still without one, the run was killed, and the job is started when
-  the schedule had a run between the latest end time of its reports and now.
+  up to `check_interval` later. So the runner waits twice `check_interval`, once for all such jobs, and reads their
+  reports again. With an end time by then, the job is judged by it as above. Still without one, the run was killed,
+  and the job is started when the schedule had a run between the latest end time of its reports and now.
 
 A command that does not extend `AbstractCronCommand` takes no lock, so a report of it without end time holds the job
 back only for that wait.
@@ -185,11 +185,17 @@ Add the command to crontab and replace PATH_TO_APPLICATION with the path to your
 mh1_cron:
     service: null # override job service with a custom service
     log_service: null # override logging service
-    check_interval: 1000 # milliseconds to wait between the checks if a process is running (must be greater than 1)
+    check_interval: 1000 # milliseconds to wait between the checks if a process is running (must be greater than 1), see below
     execution_time_zone: null # use a custom time zone for job scheduling, the default is the PHP default timezone
     lock_prefix: '' # prefix of the lock names, the default is empty string
     php_executable_path: null # use a custom path to php executable. e.g. /usr/local/php/bin/php
 ```
+
+Twice `check_interval` is also how long a runner waits, once per run and before it starts any job, when the last
+report of a stalled job has no end time while the lock of its command is free (see
+[Stalled job executions](#stalled-job-executions)). The wait repeats on every run for as long as the open report of a
+killed run is the last report of a job that is not due: with the default of 1000 ms, that is 2 seconds a minute. A
+large value delays every job of those runs.
 
 The runner takes the current time from the service `Symfony\Component\Clock\ClockInterface`, which FrameworkBundle
 provides, and waits for the end of a stalled job's run through it.
@@ -285,10 +291,10 @@ mh1_cron:
   a date, a `DateTime` goes through the application's `datetime` type and a `DateTimeImmutable` through
   `datetime_immutable`. Give such a parameter the type `mh1_cron_utc_datetime` to compare in UTC.
 - A stalled job is no longer started while its last run still goes on. A report without end time counts as a run
-  that goes on while its command's lock is held. With the lock free, the runner waits twice `check_interval` for the
-  runner that started the run to record its end, and judges the job by that end time; a report still without one,
-  after a killed run or for a command that does not extend `AbstractCronCommand`, leaves the job to be judged by the
-  latest end time of its reports. See [Stalled job executions](#stalled-job-executions).
+  that goes on while its command's lock is held. With the lock free, the runner waits twice `check_interval`, once
+  per run, for the runner that started the run to record its end, and judges the job by that end time; a report
+  still without one, after a killed run or for a command that does not extend `AbstractCronCommand`, leaves the job
+  to be judged by the latest end time of its reports. See [Stalled job executions](#stalled-job-executions).
 - `Mh1CronJobReport` belongs to an `Mh1CronJob`: its constructor and `setCronJob()` throw an
   `InvalidArgumentException` for any other `CronJobInterface`.
 - The classes declare native types, and their subclasses must match them: the properties of `Mh1CronJob`,

@@ -9,7 +9,6 @@ use DateTimeInterface;
 use Doctrine\ORM\EntityManagerInterface;
 use MH1\CronBundle\Entity\Mh1CronJob;
 use MH1\CronBundle\Entity\Mh1CronJobReport;
-use MH1\CronBundle\Model\CronJobInterface;
 use MH1\CronBundle\Repository\Mh1CronJobReportRepository;
 use MH1\CronBundle\Repository\Mh1CronJobRepository;
 use Psr\Log\LoggerInterface;
@@ -48,52 +47,64 @@ final class DoctrineCronJobService extends AbstractCronJobService
     }
 
     /**
-     * A job that is not due runs if it is set to execute stalled runs and its schedule had a run between an end time
-     * and the given time. That end time is the one of the execution that started last.
+     * The jobs that are due, and the jobs set to execute stalled runs whose schedule had a run between an end time and
+     * the given time. That end time is the one of the execution that started last.
      *
      * An execution without end time is one whose end the runner has not recorded (yet). While the lock its command
      * takes is held, the run goes on and the job does not run. A free lock means the command has ended, and the runner
-     * that started it records the end at its next check of its processes, so the report is read again once that check
-     * had its time. Still without end time then, the run was killed, and the end time is the latest one of all the
-     * executions of the job. Commands that do not extend AbstractCronCommand take no lock, so a run of theirs that
-     * goes on is treated the same way.
+     * that started it records the end at its next check of its processes. The reports of all such jobs are read again
+     * after one wait for that check, so a call waits at most once. Still without end time then, the run was killed, and
+     * the end time is the latest one of all the executions of the job. Commands that do not extend AbstractCronCommand
+     * take no lock, so a run of theirs that goes on is treated the same way.
+     *
+     * @return list<Mh1CronJob>
      */
     #[\Override]
-    protected function shouldJobRun(CronJobInterface $job, ?DateTimeInterface $dateTime = null): bool
+    public function getScheduledJobs(?DateTimeInterface $scheduleDateTime = null): array
     {
-        $dateTime ??= $this->clock->now();
-
-        if (parent::shouldJobRun($job, $dateTime)) {
-            return true;
-        }
-
-        if (!$job instanceof Mh1CronJob || !$job->isExecuteStalled()) {
-            return false;
-        }
-
+        $scheduleDateTime ??= $this->clock->now();
         /** @var Mh1CronJobReportRepository $reportRepository */
         $reportRepository = $this->entityManager->getRepository(Mh1CronJobReport::class);
-        $lastExecution = $reportRepository->findLastExecutionByJob($job);
-        if ($lastExecution === null) {
-            return false;
-        }
 
-        $lastEndTime = $lastExecution->getEndTime();
-        if ($lastEndTime === null) {
-            if ($this->isCommandLocked($job)) {
-                return false;
+        $jobs = $this->getEnabledJobs();
+        $scheduled = [];
+        $openReports = [];
+        foreach ($jobs as $index => $job) {
+            if ($this->shouldJobRun($job, $scheduleDateTime)) {
+                $scheduled[$index] = true;
+                continue;
             }
 
-            $lastEndTime = $this->waitForEndTime($lastExecution)
-                ?? $reportRepository->findLastFinishedExecutionByJob($job)?->getEndTime();
-            if ($lastEndTime === null) {
-                return false;
+            $lastExecution = $job->isExecuteStalled() ? $reportRepository->findLastExecutionByJob($job) : null;
+            if ($lastExecution === null) {
+                continue;
+            }
+
+            $lastEndTime = $lastExecution->getEndTime();
+            if ($lastEndTime !== null) {
+                $scheduled[$index] = $this->scheduleHadARunBetween($job, $lastEndTime, $scheduleDateTime);
+            } elseif (!$this->isCommandLocked($job)) {
+                $openReports[$index] = $lastExecution;
             }
         }
 
+        if ($openReports !== []) {
+            $this->refreshOnceTheEndsAreRecorded($openReports);
+        }
+
+        foreach ($openReports as $index => $report) {
+            $lastEndTime = $report->getEndTime() ?? $reportRepository->findLastFinishedExecutionByJob($jobs[$index])?->getEndTime();
+            $scheduled[$index] = $lastEndTime !== null && $this->scheduleHadARunBetween($jobs[$index], $lastEndTime, $scheduleDateTime);
+        }
+
+        return array_values(array_filter($jobs, static fn (int $index): bool => $scheduled[$index] ?? false, \ARRAY_FILTER_USE_KEY));
+    }
+
+    private function scheduleHadARunBetween(Mh1CronJob $job, DateTimeInterface $endTime, DateTimeInterface $dateTime): bool
+    {
         $cron = new CronExpression($job->getSchedule());
 
-        return $cron->getNextRunDate($lastEndTime, 0, false, $this->executionTimeZone) <= $dateTime;
+        return $cron->getNextRunDate($endTime, 0, false, $this->executionTimeZone) <= $dateTime;
     }
 
     /**
@@ -126,15 +137,17 @@ final class DoctrineCronJobService extends AbstractCronJobService
     }
 
     /**
-     * The end time of the report once the runner that started its command has had the time to record it: up to one
-     * check interval until the runner's next check, and one more for writing the end. The report is refreshed, as the
-     * entity manager would otherwise return the instance it already holds.
+     * Waits until the runners that started the commands of the reports have had the time to record their ends, then
+     * reads the reports again: up to one check interval until a runner's next check, and one more for writing the end.
+     * The reports are refreshed, as the entity manager would otherwise return the instances it already holds.
+     *
+     * @param array<Mh1CronJobReport> $reports
      */
-    private function waitForEndTime(Mh1CronJobReport $report): ?DateTimeInterface
+    private function refreshOnceTheEndsAreRecorded(array $reports): void
     {
         $this->clock->sleep(2 * $this->checkInterval / 1_000_000);
-        $this->entityManager->refresh($report);
-
-        return $report->getEndTime();
+        foreach ($reports as $report) {
+            $this->entityManager->refresh($report);
+        }
     }
 }

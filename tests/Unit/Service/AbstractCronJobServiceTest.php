@@ -12,15 +12,25 @@ use MH1\CronBundle\Service\CronJobLogServiceInterface;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Process\Exception\RuntimeException;
 use Symfony\Component\Process\Process;
 
 final class AbstractCronJobServiceTest extends TestCase
 {
     /**
-     * The process of the first job cannot start, the one of the second exits with 3. The runner reports the end of both.
+     * The process of the first job cannot start, the one of the second has exited with 3. The runner reports the end
+     * of both.
      */
     public function testFailingJobsAreReportedWithTheirExitCode(): void
     {
+        $notStarting = self::createStub(Process::class);
+        $notStarting->method('start')->willThrowException(new RuntimeException('The process cannot start.'));
+        $failing = self::createStub(Process::class);
+        $failing->method('isRunning')->willReturn(false);
+        $failing->method('getExitCode')->willReturn(3);
+        $failing->method('getOutput')->willReturn('failed');
+        $failing->method('getErrorOutput')->willReturn('error');
+
         $reports = [
             'app:not-starting' => self::createStub(CronJobReportInterface::class),
             'app:failing' => self::createStub(CronJobReportInterface::class),
@@ -38,7 +48,15 @@ final class AbstractCronJobServiceTest extends TestCase
                 return $report;
             });
 
-        $service = new class($logService, new MockClock(), '', 2) extends AbstractCronJobService {
+        $service = new class(['app:not-starting' => $notStarting, 'app:failing' => $failing], $logService) extends AbstractCronJobService {
+            /**
+             * @param array<string, Process> $processes
+             */
+            public function __construct(private readonly array $processes, CronJobLogServiceInterface $cronJobLogService)
+            {
+                parent::__construct($cronJobLogService, new MockClock(), '', 1000);
+            }
+
             #[\Override]
             public function getEnabledJobs(): array
             {
@@ -48,9 +66,7 @@ final class AbstractCronJobServiceTest extends TestCase
             #[\Override]
             public function createProcess(CronJobInterface $cronJob): Process
             {
-                return $cronJob->getCommand() === 'app:not-starting'
-                    ? new Process([\PHP_BINARY, '-v'], '/nonexistent')
-                    : new Process([\PHP_BINARY, '-r', 'echo "failed"; exit(3);']);
+                return $this->processes[$cronJob->getCommand()];
             }
         };
 
@@ -61,8 +77,8 @@ final class AbstractCronJobServiceTest extends TestCase
 
         self::assertSame(
             [
-                [$reports['app:not-starting'], Command::FAILURE, 'The provided cwd "/nonexistent" does not exist.'],
-                [$reports['app:failing'], 3, 'failed' . \PHP_EOL . \PHP_EOL],
+                [$reports['app:not-starting'], Command::FAILURE, 'The process cannot start.'],
+                [$reports['app:failing'], 3, 'failed' . \PHP_EOL . \PHP_EOL . 'error'],
             ],
             $ends,
         );

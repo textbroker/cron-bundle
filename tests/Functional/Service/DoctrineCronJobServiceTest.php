@@ -106,7 +106,7 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
 
     public function testStalledJobIsNotStartedWhileItStillRuns(): void
     {
-        self::mockTime('2026-12-11 23:11:00 UTC');
+        $clock = self::mockTime('2026-12-11 23:11:00 UTC');
         $job = $this->createJob('10 23 * * *', true);
         $this->createReport($job, '2026-12-10 23:10:00', '2026-12-10 23:13:00');
         $this->createReport($job, '2026-12-11 23:10:00', null);
@@ -114,6 +114,7 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
         $this->lockAsTheRunningCommand('test:sleep');
 
         self::assertSame([], $this->ids($this->service()->getScheduledJobs()));
+        self::assertSame('2026-12-11 23:11:00.000000', $clock->now()->format('Y-m-d H:i:s.u'), 'the service waited');
     }
 
     /**
@@ -165,6 +166,65 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
         self::assertCount($expectedStarted ? 1 : 0, $this->service()->getScheduledJobs());
     }
 
+    /**
+     * Both commands have released their locks, and their runners record both end times during the one wait. The
+     * entity manager still holds both reports without end time, so each job sees its end time only by refreshing its
+     * report. The hourly run ended at 09:30, before the 10:00 slot; the other one at 10:25, after its 10:20 slot.
+     * Judged by each other's end time, both answers would turn.
+     */
+    public function testStalledJobsWithoutEndTimeShareOneWait(): void
+    {
+        $hourly = $this->createJob('0 * * * *', true);
+        $hourlyReport = $this->createReport($hourly, '2026-12-11 09:00:00', null);
+        $twentyPast = $this->createJob('20 * * * *', true);
+        $twentyPastReport = $this->createReport($twentyPast, '2026-12-11 09:20:00', null);
+        $this->entityManager->flush();
+        $connection = $this->entityManager->getConnection();
+        $sleeps = 0;
+        Clock::set(new SleepCallbackClock(
+            new MockClock('2026-12-11 10:30:00 UTC'),
+            static function () use ($connection, $hourlyReport, $twentyPastReport, &$sleeps): void {
+                ++$sleeps;
+                $connection->update('mh1_cron_job_report', ['end_time' => '2026-12-11 09:30:00', 'exit_code' => 0], ['id' => $hourlyReport->getId()]);
+                $connection->update('mh1_cron_job_report', ['end_time' => '2026-12-11 10:25:00', 'exit_code' => 0], ['id' => $twentyPastReport->getId()]);
+            },
+        ));
+
+        self::assertSame([$hourly->getId()->toString()], $this->ids($this->service()->getScheduledJobs()));
+        self::assertSame(1, $sleeps, 'waits');
+        self::assertSame('2026-12-11 09:30:00', $hourlyReport->getEndTime()?->format('Y-m-d H:i:s'));
+        self::assertSame('2026-12-11 10:25:00', $twentyPastReport->getEndTime()?->format('Y-m-d H:i:s'));
+    }
+
+    /**
+     * The jobs that waited are decided by their own schedule and their own reports, and keep their place among the
+     * others: the hourly run ended at 09:30 during the wait, before the 10:00 slot; the quarter-past run is still open
+     * after it, and the run before it ended at 09:10, before the 09:15 slot. The last job is due at noon only.
+     */
+    public function testJobsThatWaitedAreDecidedByThemselvesInTheirPlace(): void
+    {
+        $hourly = $this->createJob('0 * * * *', true);
+        $hourlyReport = $this->createReport($hourly, '2026-12-11 09:00:00', null);
+        $due = $this->createJob('30 10 * * *', false);
+        $quarterPast = $this->createJob('15 * * * *', true);
+        $this->createReport($quarterPast, '2026-12-11 09:05:00', '2026-12-11 09:10:00');
+        $this->createReport($quarterPast, '2026-12-11 09:15:00', null);
+        $this->createJob('0 12 * * *', false);
+        $this->entityManager->flush();
+        $connection = $this->entityManager->getConnection();
+        Clock::set(new SleepCallbackClock(
+            new MockClock('2026-12-11 10:30:00 UTC'),
+            static function () use ($connection, $hourlyReport): void {
+                $connection->update('mh1_cron_job_report', ['end_time' => '2026-12-11 09:30:00', 'exit_code' => 0], ['id' => $hourlyReport->getId()]);
+            },
+        ));
+
+        self::assertSame(
+            [$hourly->getId()->toString(), $due->getId()->toString(), $quarterPast->getId()->toString()],
+            $this->ids($this->service()->getScheduledJobs()),
+        );
+    }
+
     public function testServiceWaitsLongerThanTheConfiguredCheckIntervalForTheEndTime(): void
     {
         $clock = self::mockTime('2026-12-11 23:11:00 UTC');
@@ -177,8 +237,8 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
 
         $this->service()->getScheduledJobs();
 
-        $waitedSeconds = (float) $clock->now()->format('U.u') - (float) new DateTimeImmutable('2026-12-11 23:11:00 UTC')->format('U.u');
-        self::assertGreaterThan($checkInterval / 1000, $waitedSeconds);
+        $waitedMicroseconds = (int) $clock->now()->format('Uu') - (int) new DateTimeImmutable('2026-12-11 23:11:00 UTC')->format('Uu');
+        self::assertGreaterThan($checkInterval * 1000, $waitedMicroseconds);
     }
 
     public function testStalledJobWithAFinishedLastRunIsDecidedWithoutWaiting(): void
@@ -309,11 +369,12 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
         $this->store();
         $lockFactory = new LockFactory($this->failingStore($failingOperation));
         $logger = new BufferingLogger();
+        $clock = new MockClock('2026-12-11 23:11:00 UTC');
 
         $service = new DoctrineCronJobService(
             self::createStub(CronJobLogServiceInterface::class),
             $this->entityManager,
-            new MockClock('2026-12-11 23:11:00 UTC'),
+            $clock,
             new CronCommandHelperService($lockFactory, 'second_'),
             $lockFactory,
             '',
@@ -323,6 +384,7 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
         );
 
         self::assertSame([$due->getId()->toString()], $this->ids($service->getScheduledJobs()));
+        self::assertSame('2026-12-11 23:11:00.000000', $clock->now()->format('Y-m-d H:i:s.u'), 'the service waited');
         $logs = $logger->cleanLogs();
         self::assertCount(1, $logs);
         self::assertIsArray($logs[0]);
