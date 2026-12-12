@@ -7,11 +7,14 @@ namespace MH1\CronBundle\Tests\Unit\Service;
 use Doctrine\ORM\EntityManagerInterface;
 use InvalidArgumentException;
 use MH1\CronBundle\Entity\Mh1CronJob;
+use MH1\CronBundle\Service\CronCommandHelperServiceInterface;
 use MH1\CronBundle\Service\CronJobLogServiceInterface;
 use MH1\CronBundle\Service\DoctrineCronJobService;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Clock\MockClock;
+use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Lock\Store\InMemoryStore;
 
 final class DoctrineCronJobServiceTest extends TestCase
 {
@@ -54,6 +57,8 @@ final class DoctrineCronJobServiceTest extends TestCase
             self::createStub(CronJobLogServiceInterface::class),
             self::createStub(EntityManagerInterface::class),
             new MockClock(),
+            self::createStub(CronCommandHelperServiceInterface::class),
+            new LockFactory(new InMemoryStore()),
             $consolePath,
             $checkInterval,
             'UTC',

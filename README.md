@@ -75,9 +75,16 @@ For example, you have a job that runs every night at 1 AM, but for some reason (
 the jobs are not executed between 0:30 AM and 3 AM.
 If `executeStalled` (`execute_stalled` DB column) is set to true, the job will be executed after the maintenance window at 3 AM.
 
-The runner looks at the job's latest report by start time. While that run has no end time, the job is not
-started as a stalled one, only on its regular schedule. A run whose runner was killed never gets an end time, so
-such a job waits for its next regular slot.
+The runner looks at the job's last execution, the report that started last:
+
+- No report: the job is not started as a stalled one.
+- The report has an end time: the job is started when the schedule had a run between that end time and now.
+- The report has no end time: the run still goes on, or it was killed and never got one. While the lock that
+  `AbstractCronCommand` takes for the command is held, the run goes on and the job is not started. When the lock is
+  free, the run is gone, and the job is judged by its last report with an end time, as above.
+
+A command that does not extend `AbstractCronCommand` takes no lock, so a report of it without end time never holds
+the job back.
 
 ## Installation
 
@@ -248,12 +255,15 @@ mh1_cron:
   `Psr\Clock\ClockInterface`, a new constructor argument: `AbstractCronJobService::__construct()` takes it second
   and `DoctrineCronJobService::__construct()` third, after the entity manager. `DoctrineCronJobLogService` takes it
   after the entity manager. Autowiring passes FrameworkBundle's clock.
+- `DoctrineCronJobService::__construct()` also takes the `CronCommandHelperServiceInterface` and the
+  `Symfony\Component\Lock\LockFactory` after the clock, to check the lock of a run without end time.
 - The report times `startTime` and `endTime` are mapped to the bundle's type `mh1_cron_utc_datetime` instead of
   `datetime`. It stores UTC and reads UTC back, whatever the application maps `datetime` to and whatever PHP's
   default time zone, and declares the same `DATETIME` column, so the schema does not change.
-- A stalled job is no longer started again while its last run still goes on: the runner reads the latest report
-  by start time, not by end time. A run that never got an end time, because its runner was killed, now holds the
-  stalled start back until the job's next regular slot.
+- A stalled job is no longer started again while its last run still goes on. A report without end time counts as
+  a run that goes on while its command's lock is held; with the lock free, for example after the run was killed or
+  for a command that does not extend `AbstractCronCommand`, the job is judged by its last finished report, as
+  before. See [Stalled job executions](#stalled-job-executions).
 - `Mh1CronJobReport` belongs to an `Mh1CronJob`: its constructor and `setCronJob()` throw an
   `InvalidArgumentException` for any other `CronJobInterface`.
 - The classes declare native types, and their subclasses must match them: the properties of `Mh1CronJob`,

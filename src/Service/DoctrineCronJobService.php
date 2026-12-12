@@ -13,6 +13,7 @@ use MH1\CronBundle\Model\CronJobInterface;
 use MH1\CronBundle\Repository\Mh1CronJobReportRepository;
 use MH1\CronBundle\Repository\Mh1CronJobRepository;
 use Psr\Clock\ClockInterface;
+use Symfony\Component\Lock\LockFactory;
 
 final class DoctrineCronJobService extends AbstractCronJobService
 {
@@ -20,6 +21,8 @@ final class DoctrineCronJobService extends AbstractCronJobService
         CronJobLogServiceInterface $cronJobLogService,
         private readonly EntityManagerInterface $entityManager,
         ClockInterface $clock,
+        private readonly CronCommandHelperServiceInterface $commandHelperService,
+        private readonly LockFactory $lockFactory,
         string $consolePath,
         int $checkInterval,
         ?string $executionTimeZone = null,
@@ -42,7 +45,10 @@ final class DoctrineCronJobService extends AbstractCronJobService
 
     /**
      * A job that is not due runs if it is set to execute stalled runs and the schedule had a run between the end of
-     * its last execution and the given time.
+     * its last finished execution and the given time. The last execution is the one that started last. Without an
+     * end time it either still runs or was killed: while the lock its command takes is held, the job does not run;
+     * when the lock is free, the run is gone and the job is judged by its last finished execution. Commands that do
+     * not extend AbstractCronCommand take no lock, so for them an execution without end time counts as gone.
      */
     #[\Override]
     protected function shouldJobRun(CronJobInterface $job, ?DateTimeInterface $dateTime = null): bool
@@ -59,15 +65,40 @@ final class DoctrineCronJobService extends AbstractCronJobService
 
         /** @var Mh1CronJobReportRepository $reportRepository */
         $reportRepository = $this->entityManager->getRepository(Mh1CronJobReport::class);
-        $lastEndTime = $reportRepository->findLastExecutionByJob($job)?->getEndTime();
-
-        // no execution yet, or the last one has not finished
-        if ($lastEndTime === null) {
+        $lastExecution = $reportRepository->findLastExecutionByJob($job);
+        if ($lastExecution === null) {
             return false;
+        }
+
+        $lastEndTime = $lastExecution->getEndTime();
+        if ($lastEndTime === null) {
+            if ($this->isCommandLocked($job->getCommand())) {
+                return false;
+            }
+
+            $lastEndTime = $reportRepository->findLastFinishedExecutionByJob($job)?->getEndTime();
+            if ($lastEndTime === null) {
+                return false;
+            }
         }
 
         $cron = new CronExpression($job->getSchedule());
 
         return $cron->getNextRunDate($lastEndTime, 0, false, $this->executionTimeZone) <= $dateTime;
+    }
+
+    /**
+     * Whether a process holds the lock that AbstractCronCommand::execute() takes for the command.
+     */
+    private function isCommandLocked(string $command): bool
+    {
+        $lock = $this->lockFactory->createLock($this->commandHelperService->getLockName($command));
+        if (!$lock->acquire()) {
+            return true;
+        }
+
+        $lock->release();
+
+        return false;
     }
 }

@@ -7,12 +7,16 @@ namespace MH1\CronBundle\Tests\Functional\Service;
 use DateTimeImmutable;
 use MH1\CronBundle\Entity\Mh1CronJob;
 use MH1\CronBundle\Model\CronJobInterface;
+use MH1\CronBundle\Service\CronCommandHelperService;
+use MH1\CronBundle\Service\CronCommandHelperServiceInterface;
 use MH1\CronBundle\Service\CronJobLogServiceInterface;
 use MH1\CronBundle\Service\DoctrineCronJobService;
 use MH1\CronBundle\Tests\Functional\DatabaseTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Clock\Test\ClockSensitiveTrait;
+use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Lock\Store\InMemoryStore;
 
 final class DoctrineCronJobServiceTest extends DatabaseTestCase
 {
@@ -46,10 +50,13 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
         $this->createJob('30 10 * * *', false);
         $this->store();
 
+        $lockFactory = new LockFactory(new InMemoryStore());
         $service = new DoctrineCronJobService(
             self::createStub(CronJobLogServiceInterface::class),
             $this->entityManager,
             new MockClock(),
+            new CronCommandHelperService($lockFactory),
+            $lockFactory,
             '',
             1000,
             $executionTimeZone,
@@ -96,6 +103,73 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
         $this->createReport($job, '2026-12-10 23:10:00', '2026-12-10 23:13:00');
         $this->createReport($job, '2026-12-11 23:10:00', null);
         $this->store();
+        $this->lockAsTheRunningCommand('test:sleep');
+
+        self::assertSame([], $this->ids($this->service()->getScheduledJobs()));
+    }
+
+    public function testStalledJobWhoseRunWasKilledStartsAgain(): void
+    {
+        self::mockTime('2026-12-11 23:11:00 UTC');
+        $job = $this->createJob('10 23 * * *', true);
+        $this->createReport($job, '2026-12-10 23:10:00', '2026-12-10 23:13:00');
+        $this->createReport($job, '2026-12-11 23:10:00', null);
+        $this->store();
+
+        self::assertSame([$job->getId()->toString()], $this->ids($this->service()->getScheduledJobs()));
+    }
+
+    /**
+     * @return iterable<string, array{string, bool}>
+     */
+    public static function provideLockPrefixes(): iterable
+    {
+        yield 'the lock of this deployment' => ['second_', false];
+        yield 'the lock of another deployment' => ['first_', true];
+    }
+
+    #[DataProvider('provideLockPrefixes')]
+    public function testRunWithoutEndTimeIsRecognisedByTheLockOfThisDeployment(string $lockPrefix, bool $expectedStarted): void
+    {
+        $job = $this->createJob('10 23 * * *', true);
+        $this->createReport($job, '2026-12-10 23:10:00', '2026-12-10 23:13:00');
+        $this->createReport($job, '2026-12-11 23:10:00', null);
+        $this->store();
+        $lockFactory = new LockFactory(new InMemoryStore());
+        $runningCommand = new CronCommandHelperService($lockFactory, $lockPrefix);
+        self::assertTrue($runningCommand->lockCommand('test:sleep'));
+
+        $service = new DoctrineCronJobService(
+            self::createStub(CronJobLogServiceInterface::class),
+            $this->entityManager,
+            new MockClock('2026-12-11 23:11:00 UTC'),
+            new CronCommandHelperService($lockFactory, 'second_'),
+            $lockFactory,
+            '',
+            1000,
+            'UTC',
+        );
+
+        self::assertCount($expectedStarted ? 1 : 0, $service->getScheduledJobs());
+    }
+
+    public function testStalledJobWhoseKilledRunCameAfterItsLastSlotIsNotStarted(): void
+    {
+        self::mockTime('2026-12-11 23:25:00 UTC');
+        $job = $this->createJob('10 23 * * *', true);
+        $this->createReport($job, '2026-12-11 23:10:00', '2026-12-11 23:13:00');
+        $this->createReport($job, '2026-12-11 23:20:00', null);
+        $this->store();
+
+        self::assertSame([], $this->ids($this->service()->getScheduledJobs()));
+    }
+
+    public function testStalledJobWhoseOnlyRunWasKilledIsNotStarted(): void
+    {
+        self::mockTime('2026-12-11 23:11:00 UTC');
+        $job = $this->createJob('10 23 * * *', true);
+        $this->createReport($job, '2026-12-11 23:10:00', null);
+        $this->store();
 
         self::assertSame([], $this->ids($this->service()->getScheduledJobs()));
     }
@@ -109,6 +183,16 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
         $this->store();
 
         self::assertSame([$job->getId()->toString()], $this->ids($this->service()->getScheduledJobs()));
+    }
+
+    /**
+     * Takes the lock the command takes while it runs, until the kernel shuts down.
+     */
+    private function lockAsTheRunningCommand(string $command): void
+    {
+        $helperService = self::getContainer()->get(CronCommandHelperServiceInterface::class);
+        self::assertInstanceOf(CronCommandHelperServiceInterface::class, $helperService);
+        self::assertTrue($helperService->lockCommand($command));
     }
 
     private function service(): DoctrineCronJobService

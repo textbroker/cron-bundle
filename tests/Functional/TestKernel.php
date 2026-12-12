@@ -13,8 +13,9 @@ use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigura
 use Symfony\Component\HttpKernel\Kernel;
 
 /**
- * An application with the bundle, DoctrineBundle and an SQLite database file in the cache directory, which the
- * runner processes started by the tests share. Its bin/console is the one the runner starts the jobs with.
+ * An application with the bundle, DoctrineBundle, and an SQLite database file and the lock files in the cache
+ * directory, which the runner processes started by the tests share. Its bin/console is the one the runner starts the
+ * jobs with.
  */
 final class TestKernel extends Kernel
 {
@@ -63,6 +64,8 @@ final class TestKernel extends Kernel
             'http_method_override' => false,
             'handle_all_throwables' => true,
             'php_errors' => ['log' => true],
+            // in the cache directory, so that the locks of the runner processes stay within this checkout
+            'lock' => 'flock://%kernel.cache_dir%',
         ]);
         $container->extension('doctrine', [
             'dbal' => ['driver' => 'pdo_sqlite', 'path' => '%kernel.cache_dir%/cron.sqlite'],

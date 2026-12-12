@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MH1\CronBundle\Tests\Functional\Command;
 
+use MH1\CronBundle\Service\CronCommandHelperServiceInterface;
 use MH1\CronBundle\Tests\Functional\DatabaseTestCase;
 use MH1\CronBundle\Tests\Functional\SleepCommand;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
@@ -17,6 +18,8 @@ use Symfony\Component\Process\Process;
  */
 final class CronRunCommandTest extends DatabaseTestCase
 {
+    private const int SIGKILL = 9;
+
     private string $cacheDir;
 
     #[\Override]
@@ -89,6 +92,48 @@ final class CronRunCommandTest extends DatabaseTestCase
     }
 
     /**
+     * The runner and then the job process are killed, so the run's report never gets an end time. While the job
+     * process still holds its lock, the next runner leaves the job alone; once it is gone, the next runner catches up
+     * the missed slot again.
+     */
+    public function testStalledJobWhoseRunWasKilledStartsAgain(): void
+    {
+        $job = $this->createJob('0 0 1 1 *', true);
+        $this->createReport($job, '2025-06-01 10:00:00', '2025-06-01 10:03:00');
+        $this->store();
+
+        $firstRunner = $this->runner();
+        $firstRunner->start();
+        self::assertTrue($this->waitUntil(fn (): bool => $this->countStarts() === 1), 'the first runner did not start the job');
+        $firstRunner->signal(self::SIGKILL);
+        $firstRunner->wait();
+
+        $secondRunner = $this->runner();
+        $secondRunner->start();
+        $this->waitUntil(fn (): bool => !$secondRunner->isRunning() || $this->countStarts() > 1);
+        self::assertSame(1, $this->countStarts(), 'starts of the job while the killed runner\'s job still runs');
+
+        posix_kill($this->startedPids()[0], self::SIGKILL);
+        self::assertTrue($this->waitUntil($this->isLockFree(...)), 'the killed job still holds its lock');
+
+        $thirdRunner = $this->runner();
+        $thirdRunner->start();
+        $restarted = $this->waitUntil(fn (): bool => $this->countStarts() === 2);
+        touch(SleepCommand::releaseFile($this->cacheDir));
+        $secondRunner->wait();
+        $thirdRunner->wait();
+
+        self::assertTrue($restarted, 'the third runner did not start the job again');
+        self::assertSame(2, $this->countStarts());
+        self::assertSame(0, $thirdRunner->getExitCode());
+        $reports = $this->findReports($job->getId());
+        self::assertCount(3, $reports);
+        self::assertNull($reports[1]->getEndTime());
+        self::assertSame(0, $reports[2]->getExitCode());
+        self::assertStringContainsString('released', (string) $reports[2]->getOutput());
+    }
+
+    /**
      * bin/console mh1:cron:run as a process of its own, as a crontab starts it.
      */
     private function runner(): Process
@@ -115,9 +160,32 @@ final class CronRunCommandTest extends DatabaseTestCase
 
     private function countStarts(): int
     {
+        return \count($this->startedPids());
+    }
+
+    /**
+     * @return list<int> the process ids of the started sleep commands
+     */
+    private function startedPids(): array
+    {
         $startedFile = SleepCommand::startedFile($this->cacheDir);
         clearstatcache(true, $startedFile);
 
-        return file_exists($startedFile) ? \count(file($startedFile) ?: []) : 0;
+        return file_exists($startedFile)
+            ? array_map(intval(...), file($startedFile, \FILE_IGNORE_NEW_LINES | \FILE_SKIP_EMPTY_LINES) ?: [])
+            : [];
+    }
+
+    private function isLockFree(): bool
+    {
+        $helperService = self::getContainer()->get(CronCommandHelperServiceInterface::class);
+        self::assertInstanceOf(CronCommandHelperServiceInterface::class, $helperService);
+        if (!$helperService->lockCommand('test:sleep')) {
+            return false;
+        }
+
+        $helperService->releaseCommand();
+
+        return true;
     }
 }

@@ -26,6 +26,7 @@
   },
   "require-dev": {
     "ext-pdo_sqlite": "*",
+    "ext-posix": "*",
     "phpstan/phpstan": "^2.4",
     "phpstan/phpstan-deprecation-rules": "^2.0",
     "phpstan/phpstan-phpunit": "^2.1",
