@@ -81,7 +81,8 @@ The runner looks at the job's last execution, the report that started last:
 - The report has an end time: the job is started when the schedule had a run between that end time and now.
 - The report has no end time: the run still goes on, or it was killed and never got one. While the lock that
   `AbstractCronCommand` takes for the command is held, the run goes on and the job is not started. When the lock is
-  free, the run is gone, and the job is judged by its last report with an end time, as above.
+  free, the run is gone, and the job is started when the schedule had a run between the latest end time of its
+  reports and now. When the lock store fails, the lock counts as held, and the lock component logs the failure.
 
 A command that does not extend `AbstractCronCommand` takes no lock, so a report of it without end time never holds
 the job back.
@@ -262,8 +263,8 @@ mh1_cron:
   default time zone, and declares the same `DATETIME` column, so the schema does not change.
 - A stalled job is no longer started again while its last run still goes on. A report without end time counts as
   a run that goes on while its command's lock is held; with the lock free, for example after the run was killed or
-  for a command that does not extend `AbstractCronCommand`, the job is judged by its last finished report, as
-  before. See [Stalled job executions](#stalled-job-executions).
+  for a command that does not extend `AbstractCronCommand`, the job is judged by the latest end time of its
+  reports. See [Stalled job executions](#stalled-job-executions).
 - `Mh1CronJobReport` belongs to an `Mh1CronJob`: its constructor and `setCronJob()` throw an
   `InvalidArgumentException` for any other `CronJobInterface`.
 - The classes declare native types, and their subclasses must match them: the properties of `Mh1CronJob`,

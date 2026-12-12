@@ -78,6 +78,8 @@ final class TestKernel extends Kernel
             'check_interval' => 50,
             'execution_time_zone' => 'UTC',
             'php_executable_path' => \PHP_BINARY,
+            // not empty, so that a service checking the lock without the prefix fails the stalled-job tests
+            'lock_prefix' => 'test_',
         ]);
 
         $container->services()->set('logger', NullLogger::class);

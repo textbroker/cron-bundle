@@ -13,6 +13,7 @@ use MH1\CronBundle\Model\CronJobInterface;
 use MH1\CronBundle\Repository\Mh1CronJobReportRepository;
 use MH1\CronBundle\Repository\Mh1CronJobRepository;
 use Psr\Clock\ClockInterface;
+use Symfony\Component\Lock\Exception\ExceptionInterface as LockException;
 use Symfony\Component\Lock\LockFactory;
 
 final class DoctrineCronJobService extends AbstractCronJobService
@@ -44,11 +45,11 @@ final class DoctrineCronJobService extends AbstractCronJobService
     }
 
     /**
-     * A job that is not due runs if it is set to execute stalled runs and the schedule had a run between the end of
-     * its last finished execution and the given time. The last execution is the one that started last. Without an
-     * end time it either still runs or was killed: while the lock its command takes is held, the job does not run;
-     * when the lock is free, the run is gone and the job is judged by its last finished execution. Commands that do
-     * not extend AbstractCronCommand take no lock, so for them an execution without end time counts as gone.
+     * A job that is not due runs if it is set to execute stalled runs and its schedule had a run between an end time
+     * and the given time. That end time is the one of the execution that started last. An execution without end time
+     * either still runs or was killed: while the lock its command takes is held, the job does not run; when the lock
+     * is free, the run is gone and the end time is the latest one of all its executions. Commands that do not extend
+     * AbstractCronCommand take no lock, so for them an execution without end time counts as gone.
      */
     #[\Override]
     protected function shouldJobRun(CronJobInterface $job, ?DateTimeInterface $dateTime = null): bool
@@ -88,16 +89,22 @@ final class DoctrineCronJobService extends AbstractCronJobService
     }
 
     /**
-     * Whether a process holds the lock that AbstractCronCommand::execute() takes for the command.
+     * Whether a process holds the lock that AbstractCronCommand::execute() takes for the command. A lock store that
+     * fails counts as held, as the command could not take the lock either; the lock component logs the failure. The
+     * lock is released here and not on destruction, which would call the failing store again outside this check.
      */
     private function isCommandLocked(string $command): bool
     {
-        $lock = $this->lockFactory->createLock($this->commandHelperService->getLockName($command));
-        if (!$lock->acquire()) {
+        $lock = $this->lockFactory->createLock($this->commandHelperService->getLockName($command), autoRelease: false);
+        try {
+            if (!$lock->acquire()) {
+                return true;
+            }
+
+            $lock->release();
+        } catch (LockException) {
             return true;
         }
-
-        $lock->release();
 
         return false;
     }

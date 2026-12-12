@@ -13,9 +13,14 @@ use MH1\CronBundle\Service\CronJobLogServiceInterface;
 use MH1\CronBundle\Service\DoctrineCronJobService;
 use MH1\CronBundle\Tests\Functional\DatabaseTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psr\Log\LogLevel;
+use RuntimeException;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Clock\Test\ClockSensitiveTrait;
+use Symfony\Component\ErrorHandler\BufferingLogger;
+use Symfony\Component\Lock\Key;
 use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Lock\PersistingStoreInterface;
 use Symfony\Component\Lock\Store\InMemoryStore;
 
 final class DoctrineCronJobServiceTest extends DatabaseTestCase
@@ -153,6 +158,42 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
         self::assertCount($expectedStarted ? 1 : 0, $service->getScheduledJobs());
     }
 
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function provideLockStoreFailures(): iterable
+    {
+        yield 'the store fails to take the lock' => ['save'];
+        yield 'the store fails to release the lock' => ['delete'];
+    }
+
+    #[DataProvider('provideLockStoreFailures')]
+    public function testStalledJobWaitsWhileTheLockStoreFails(string $failingOperation): void
+    {
+        $stalled = $this->createJob('10 23 * * *', true);
+        $this->createReport($stalled, '2026-12-10 23:10:00', '2026-12-10 23:13:00');
+        $this->createReport($stalled, '2026-12-11 23:10:00', null);
+        $due = $this->createJob('11 23 * * *', false);
+        $this->store();
+        $lockFactory = new LockFactory($this->failingStore($failingOperation));
+        $logger = new BufferingLogger();
+        $lockFactory->setLogger($logger);
+
+        $service = new DoctrineCronJobService(
+            self::createStub(CronJobLogServiceInterface::class),
+            $this->entityManager,
+            new MockClock('2026-12-11 23:11:00 UTC'),
+            new CronCommandHelperService($lockFactory),
+            $lockFactory,
+            '',
+            1000,
+            'UTC',
+        );
+
+        self::assertSame([$due->getId()->toString()], $this->ids($service->getScheduledJobs()));
+        self::assertContains(LogLevel::NOTICE, array_column($logger->cleanLogs(), 0));
+    }
+
     public function testStalledJobWhoseKilledRunCameAfterItsLastSlotIsNotStarted(): void
     {
         self::mockTime('2026-12-11 23:25:00 UTC');
@@ -193,6 +234,54 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
         $helperService = self::getContainer()->get(CronCommandHelperServiceInterface::class);
         self::assertInstanceOf(CronCommandHelperServiceInterface::class, $helperService);
         self::assertTrue($helperService->lockCommand($command));
+    }
+
+    /**
+     * A lock store that fails from the given operation on, the way a store fails whose directory is not writable or
+     * whose server goes down.
+     */
+    private function failingStore(string $failingOperation): PersistingStoreInterface
+    {
+        return new class($failingOperation) implements PersistingStoreInterface {
+            private bool $down = false;
+
+            public function __construct(private readonly string $failingOperation)
+            {
+            }
+
+            #[\Override]
+            public function save(Key $key): void
+            {
+                $this->failOn('save');
+            }
+
+            #[\Override]
+            public function delete(Key $key): void
+            {
+                $this->failOn('delete');
+            }
+
+            #[\Override]
+            public function exists(Key $key): bool
+            {
+                $this->failOn('exists');
+
+                return false;
+            }
+
+            #[\Override]
+            public function putOffExpiration(Key $key, float $ttl): void
+            {
+            }
+
+            private function failOn(string $operation): void
+            {
+                $this->down = $this->down || $operation === $this->failingOperation;
+                if ($this->down) {
+                    throw new RuntimeException('The lock store is not available.');
+                }
+            }
+        };
     }
 
     private function service(): DoctrineCronJobService
