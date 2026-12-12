@@ -1,10 +1,14 @@
 <?php
+
 declare(strict_types=1);
 
 namespace MH1\CronBundle\Entity;
 
 use DateTimeInterface;
+use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
+use InvalidArgumentException;
+use MH1\CronBundle\Doctrine\UtcDateTimeType;
 use MH1\CronBundle\Model\CronJobInterface;
 use MH1\CronBundle\Model\CronJobReportInterface;
 use MH1\CronBundle\Repository\Mh1CronJobReportRepository;
@@ -12,152 +16,105 @@ use MH1\CronBundle\Repository\Mh1CronJobReportRepository;
 #[ORM\Entity(repositoryClass: Mh1CronJobReportRepository::class)]
 class Mh1CronJobReport implements CronJobReportInterface
 {
-    /**
-     * @var int
-     */
-    #[ORM\Column(type: 'integer')]
+    #[ORM\Column(type: Types::INTEGER)]
     #[ORM\Id]
     #[ORM\GeneratedValue(strategy: 'IDENTITY')]
-    private $id;
+    private int $id;
 
-    /**
-     * @var CronJobInterface
-     */
-    #[ORM\ManyToOne(targetEntity: Mh1CronJob::class, inversedBy: 'cronJobReports', cascade: ['persist', 'remove'])]
+    #[ORM\ManyToOne(targetEntity: Mh1CronJob::class, cascade: ['persist', 'remove'], inversedBy: 'reports')]
     #[ORM\JoinColumn(nullable: false)]
-    private $cronJob;
+    private Mh1CronJob $cronJob;
+
+    #[ORM\Column(type: UtcDateTimeType::NAME, nullable: true)]
+    private ?DateTimeInterface $endTime = null;
+
+    #[ORM\Column(type: Types::INTEGER, nullable: true)]
+    private ?int $exitCode = null;
+
+    #[ORM\Column(type: Types::TEXT, nullable: true)]
+    private ?string $output = null;
+
+    #[ORM\Column(type: Types::INTEGER, nullable: true)]
+    private ?int $duration = null;
 
     /**
-     * @var DateTimeInterface
+     * @throws InvalidArgumentException if the job is not an Mh1CronJob
      */
-    #[ORM\Column(type: 'datetime')]
-    private $startTime;
-
-    /**
-     * @var DateTimeInterface|null
-     */
-    #[ORM\Column(type: 'datetime', nullable: true)]
-    private $endTime;
-
-    /**
-     * @var int|null
-     */
-    #[ORM\Column(type: 'integer', nullable: true)]
-    private $exitCode;
-
-    /**
-     * @var string|null
-     */
-    #[ORM\Column(type: 'text', nullable: true)]
-    private $output;
-
-    /**
-     * @var int|null
-     */
-    #[ORM\Column(type: 'integer', nullable: true)]
-    private $duration;
-
-    /**
-     * @param Mh1CronJob        $cronJob
-     * @param DateTimeInterface $startTime
-     */
-    public function __construct(CronJobInterface $cronJob, DateTimeInterface $startTime)
-    {
-        $this->cronJob = $cronJob;
-        $cronJob->getReports()->add($this)
-        ;
-        $this->startTime = $startTime;
+    public function __construct(
+        CronJobInterface $cronJob,
+        #[ORM\Column(type: UtcDateTimeType::NAME)]
+        private DateTimeInterface $startTime,
+    ) {
+        $this->setCronJob($cronJob);
+        $this->cronJob->getReports()->add($this);
     }
 
-    /**
-     * @return int
-     */
     public function getId(): int
     {
         return $this->id;
     }
 
-    /**
-     * @param int $id
-     *
-     * @return Mh1CronJobReport
-     */
     public function setId(int $id): self
     {
         $this->id = $id;
+
         return $this;
     }
 
-    /**
-     * @return CronJobInterface
-     */
+    #[\Override]
     public function getCronJob(): CronJobInterface
     {
         return $this->cronJob;
     }
 
     /**
-     * @param CronJobInterface $cronJob
-     *
-     * @return self
+     * @throws InvalidArgumentException if the job is not an Mh1CronJob
      */
     public function setCronJob(CronJobInterface $cronJob): CronJobReportInterface
     {
+        if (!$cronJob instanceof Mh1CronJob) {
+            throw new InvalidArgumentException(\sprintf('A report belongs to an %s, %s given.', Mh1CronJob::class, $cronJob::class));
+        }
+
         $this->cronJob = $cronJob;
+
         return $this;
     }
 
-    /**
-     * @return DateTimeInterface
-     */
+    #[\Override]
     public function getStartTime(): DateTimeInterface
     {
         return $this->startTime;
     }
 
-    /**
-     * @param DateTimeInterface $startTime
-     *
-     * @return Mh1CronJobReport
-     */
     public function setStartTime(DateTimeInterface $startTime): CronJobReportInterface
     {
         $this->startTime = $startTime;
+
         return $this;
     }
 
-    /**
-     * @return DateTimeInterface|null
-     */
+    #[\Override]
     public function getEndTime(): ?DateTimeInterface
     {
         return $this->endTime;
     }
 
-    /**
-     * @param DateTimeInterface|null $endTime
-     *
-     * @return CronJobReportInterface
-     */
+    #[\Override]
     public function setEndTime(?DateTimeInterface $endTime): CronJobReportInterface
     {
         $this->endTime = $endTime;
+
         return $this;
     }
 
-    /**
-     * @return int|null
-     */
+    #[\Override]
     public function getExitCode(): ?int
     {
         return $this->exitCode;
     }
 
-    /**
-     * @param int|null $exitCode
-     *
-     * @return CronJobReportInterface
-     */
+    #[\Override]
     public function setExitCode(?int $exitCode): CronJobReportInterface
     {
         $this->exitCode = $exitCode;
@@ -165,19 +122,13 @@ class Mh1CronJobReport implements CronJobReportInterface
         return $this;
     }
 
-    /**
-     * @return string|null
-     */
+    #[\Override]
     public function getOutput(): ?string
     {
         return $this->output;
     }
 
-    /**
-     * @param string|null $output
-     *
-     * @return CronJobReportInterface
-     */
+    #[\Override]
     public function setOutput(?string $output): CronJobReportInterface
     {
         $this->output = $output;
@@ -185,19 +136,13 @@ class Mh1CronJobReport implements CronJobReportInterface
         return $this;
     }
 
-    /**
-     * @return int|null
-     */
+    #[\Override]
     public function getDuration(): ?int
     {
         return $this->duration;
     }
 
-    /**
-     * @param int|null $duration
-     *
-     * @return Mh1CronJobReport
-     */
+    #[\Override]
     public function setDuration(?int $duration): CronJobReportInterface
     {
         $this->duration = $duration;

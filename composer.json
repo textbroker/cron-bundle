@@ -1,24 +1,7 @@
 {
   "name": "m-h-1/cron-bundle",
-  "description": "",
+  "description": "Runs the Symfony commands scheduled in the database table mh1_cron_job",
   "type": "symfony-bundle",
-  "require": {
-    "php": ">=8.2",
-    "symfony/framework-bundle": "^6.4|^7.4",
-    "symfony/console": "^6.4|^7.4",
-    "symfony/yaml": "^6.4|^7.4",
-    "doctrine/orm": "^2.17|^3.0",
-    "ramsey/uuid-doctrine": "^2.0",
-    "dragonmantank/cron-expression": "^3.3",
-    "symfony/process": "^6.4|^7.4",
-    "symfony/lock": "^6.4|^7.4"
-  },
-  "require-dev": {
-    "symfony/phpunit-bridge": "^7.4",
-    "phpstan/phpstan": "^2.1",
-    "squizlabs/php_codesniffer": "^3.13",
-    "jaschilz/php-coverage-badger": "^2.0"
-  },
   "license": "MIT",
   "authors": [
     {
@@ -26,24 +9,30 @@
       "email": "contact@hoefges.net"
     }
   ],
-  "conflict": {
-    "symfony/symfony": "*"
+  "require": {
+    "php": ">=8.5",
+    "doctrine/dbal": "^4.6",
+    "doctrine/doctrine-bundle": "^3.4",
+    "doctrine/orm": "^3.8",
+    "dragonmantank/cron-expression": "^3.6",
+    "psr/log": "^3.0",
+    "ramsey/uuid": "^4.9",
+    "ramsey/uuid-doctrine": "^2.1",
+    "symfony/clock": "^7.4",
+    "symfony/console": "^7.4",
+    "symfony/framework-bundle": "^7.4",
+    "symfony/lock": "^7.4",
+    "symfony/process": "^7.4",
+    "symfony/yaml": "^7.4"
   },
-  "extra": {
-    "symfony": {
-      "allow-contrib": false
-    }
-  },
-  "scripts": {
-    "auto-scripts": {
-      "cache:clear": "symfony-cmd",
-      "assets:install %PUBLIC_DIR%": "symfony-cmd"
-    },
-    "test": "vendor/bin/simple-phpunit",
-    "test-coverage": "vendor/bin/simple-phpunit --coverage-clover clover.xml --coverage-text",
-    "test-coverage-badge": "vendor/bin/php-coverage-badger clover.xml docs/coverage_badge.svg",
-    "phpstan": "vendor/bin/phpstan analyse",
-    "phpcs": "vendor/bin/phpcs"
+  "require-dev": {
+    "ext-pdo_sqlite": "*",
+    "ext-posix": "*",
+    "phpstan/phpstan": "^2.4",
+    "phpstan/phpstan-deprecation-rules": "^2.0",
+    "phpstan/phpstan-phpunit": "^2.1",
+    "phpunit/phpunit": "^13.5",
+    "rector/rector": "^2.9"
   },
   "autoload": {
     "psr-4": {
@@ -54,5 +43,11 @@
     "psr-4": {
       "MH1\\CronBundle\\Tests\\": "tests/"
     }
+  },
+  "config": {
+    "preferred-install": {
+      "*": "dist"
+    },
+    "sort-packages": true
   }
 }

@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace MH1\CronBundle\Repository;
@@ -9,17 +10,13 @@ use MH1\CronBundle\Entity\Mh1CronJob;
 /**
  * @extends EntityRepository<Mh1CronJob>
  */
-class Mh1CronJobRepository extends EntityRepository
+final class Mh1CronJobRepository extends EntityRepository
 {
     /**
-     * @return Mh1CronJob[]
+     * @return list<Mh1CronJob>
      */
     public function findEnabledJobs(): array
     {
-        return $this->createQueryBuilder('cj')
-                    ->andWhere('cj.enabled = true')
-                    ->getQuery()
-                    ->getResult()
-        ;
+        return $this->findBy(['enabled' => true]);
     }
 }

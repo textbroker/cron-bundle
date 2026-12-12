@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace MH1\CronBundle\Service;
@@ -6,9 +7,9 @@ namespace MH1\CronBundle\Service;
 use Cron\CronExpression;
 use DateTimeInterface;
 use InvalidArgumentException;
-use MH1\CronBundle\Helper\DateTimeHelper;
 use MH1\CronBundle\Model\CronJobInterface;
 use MH1\CronBundle\Model\CronJobProcess;
+use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Process\Exception\RuntimeException;
 use Symfony\Component\Process\Process;
@@ -16,90 +17,59 @@ use Symfony\Component\Process\Process;
 abstract class AbstractCronJobService implements CronJobServiceInterface
 {
     /**
-     * @var CronJobLogServiceInterface
+     * microseconds
      */
-    protected $cronJobLogService;
+    protected readonly int $checkInterval;
+
+    protected readonly string $executionTimeZone;
 
     /**
-     * @var string
-     */
-    protected $consolePath;
-
-    /**
-     * @var int
-     */
-    private $checkInterval;
-
-    /**
-     * @var string
-     */
-    protected $executionTimeZone;
-
-    /**
-     * @var string|null
-     */
-    private $phpExecutablePath;
-
-    /**
-     * @param CronJobLogServiceInterface $cronJobLogService
-     * @param string                     $consolePath       path to bin/console e.g. "/var/www/project/bin/console"
-     * @param int                        $checkInterval     microseconds to wait between the check if a
-     *                                                      process is running (must be greater than 10)
-     * @param string|null                $executionTimeZone name of the timezone to check for the runtime
-     *                                                      if null php default timezone is used
-     * @param string|null                $phpExecutablePath path to php executable e.g. /usr/local/php/bin/php
-     *                                                      usefully if multiple PHP versions running on the same system
+     * @param string      $consolePath       path to bin/console, e.g. "/var/www/project/bin/console"
+     * @param int         $checkInterval     milliseconds to wait between the checks whether a job is still running,
+     *                                       greater than 1
+     * @param string|null $executionTimeZone the time zone the schedules are read in, by default PHP's default one
+     * @param string|null $phpExecutablePath the PHP binary that runs bin/console, e.g. "/usr/local/php/bin/php", by
+     *                                       default bin/console runs on its own
+     *
+     * @throws InvalidArgumentException if the check interval is not greater than 1
      */
     public function __construct(
-        CronJobLogServiceInterface $cronJobLogService,
-        string                     $consolePath,
-        int                        $checkInterval,
-        ?string                    $executionTimeZone = null,
-        ?string                    $phpExecutablePath = null
+        protected readonly CronJobLogServiceInterface $cronJobLogService,
+        protected readonly ClockInterface $clock,
+        protected readonly string $consolePath,
+        int $checkInterval,
+        ?string $executionTimeZone = null,
+        private readonly ?string $phpExecutablePath = null,
     ) {
         if ($checkInterval <= 1) {
-            throw new InvalidArgumentException(
-                'checkInterval must be greater than 1 millisecond to prevent errors'
-            );
+            throw new InvalidArgumentException('checkInterval must be greater than 1 millisecond to prevent errors');
         }
 
-        $this->cronJobLogService = $cronJobLogService;
-        $this->consolePath = $consolePath;
         $this->checkInterval = $checkInterval * 1000;
         $this->executionTimeZone = $executionTimeZone ?? date_default_timezone_get();
-        $this->phpExecutablePath = $phpExecutablePath;
     }
 
-    /**
-     * @inheritDoc
-     */
+    #[\Override]
     public function execute(?iterable $cronJobs = null): void
     {
-        $cronJobs = $cronJobs ?? $this->getScheduledJobs();
-
         $processes = [];
-        foreach ($cronJobs as $cronJob) {
-            $log = $this->cronJobLogService->logStart($cronJob);
+        foreach ($cronJobs ?? $this->getScheduledJobs() as $cronJob) {
+            $report = $this->cronJobLogService->logStart($cronJob);
 
-            /** @var Process<callable> $process */
             $process = $this->createProcess($cronJob);
             try {
                 $process->start();
             } catch (RuntimeException $exception) {
-                $this->cronJobLogService->logEnd($log, Command::FAILURE, $exception->getMessage());
+                $this->cronJobLogService->logEnd($report, Command::FAILURE, $exception->getMessage());
                 continue;
             }
-            $processes[] = new CronJobProcess($process, $log);
+
+            $processes[] = new CronJobProcess($process, $report);
         }
 
         $this->checkRunning($processes);
     }
 
-    /**
-     * @param CronJobInterface $cronJob
-     *
-     * @return Process
-     */
     public function createProcess(CronJobInterface $cronJob): Process
     {
         $processParts = [];
@@ -114,42 +84,34 @@ abstract class AbstractCronJobService implements CronJobServiceInterface
     }
 
     /**
-     * @param DateTimeInterface|null $scheduleDateTime
-     *
-     * @return CronJobInterface[]
+     * @return list<CronJobInterface>
      */
     public function getScheduledJobs(?DateTimeInterface $scheduleDateTime = null): array
     {
-        $scheduleDateTime = $scheduleDateTime ?? DateTimeHelper::getUTCDateTimeImmutable();
-        $enabledJobs = $this->getEnabledJobs();
+        $scheduleDateTime ??= $this->clock->now();
 
-        $scheduledJobs = array_filter($enabledJobs, function ($job) use ($scheduleDateTime) {
-            return $this->shouldJobRun($job, $scheduleDateTime);
-        });
-
-        return array_values($scheduledJobs);
+        return array_values(array_filter(
+            $this->getEnabledJobs(),
+            fn (CronJobInterface $job): bool => $this->shouldJobRun($job, $scheduleDateTime),
+        ));
     }
 
     /**
-     * @return CronJobInterface[]
+     * @return array<CronJobInterface>
      */
     abstract public function getEnabledJobs(): array;
 
-    /**
-     * @param CronJobInterface       $job
-     * @param DateTimeInterface|null $dateTime
-     *
-     * @return bool
-     */
     protected function shouldJobRun(CronJobInterface $job, ?DateTimeInterface $dateTime = null): bool
     {
-        $dateTime = $dateTime ?? DateTimeHelper::getUTCDateTime();
         $cron = new CronExpression($job->getSchedule());
-        return $cron->isDue($dateTime, $this->executionTimeZone);
+
+        return $cron->isDue($dateTime ?? $this->clock->now(), $this->executionTimeZone);
     }
 
     /**
-     * @param CronJobProcess[] $processes
+     * Waits until every process has finished and logs the end of each.
+     *
+     * @param list<CronJobProcess> $processes
      */
     protected function checkRunning(array $processes): void
     {
@@ -168,7 +130,7 @@ abstract class AbstractCronJobService implements CronJobServiceInterface
             );
         }
 
-        if (count($runningProcesses) > 0) {
+        if ($runningProcesses !== []) {
             usleep($this->checkInterval);
             $this->checkRunning($runningProcesses);
         }

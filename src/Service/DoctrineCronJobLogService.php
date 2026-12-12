@@ -1,34 +1,29 @@
 <?php
+
 declare(strict_types=1);
 
 namespace MH1\CronBundle\Service;
 
+use DateTime;
+use DateTimeZone;
 use Doctrine\ORM\EntityManagerInterface;
-use MH1\CronBundle\Entity\Mh1CronJob;
 use MH1\CronBundle\Entity\Mh1CronJobReport;
-use MH1\CronBundle\Helper\DateTimeHelper;
 use MH1\CronBundle\Model\CronJobInterface;
 use MH1\CronBundle\Model\CronJobReportInterface;
+use Psr\Clock\ClockInterface;
 
-class DoctrineCronJobLogService implements CronJobLogServiceInterface
+final readonly class DoctrineCronJobLogService implements CronJobLogServiceInterface
 {
-    /**
-     * @var EntityManagerInterface
-     */
-    private $entityManager;
-
-    public function __construct(EntityManagerInterface $entityManager)
-    {
-        $this->entityManager = $entityManager;
+    public function __construct(
+        private EntityManagerInterface $entityManager,
+        private ClockInterface $clock,
+    ) {
     }
 
-    /**
-     * @inheritDoc
-     */
+    #[\Override]
     public function logStart(CronJobInterface $cronJob): CronJobReportInterface
     {
-        /** @var Mh1CronJob $cronJob */
-        $runReport = new Mh1CronJobReport($cronJob, DateTimeHelper::getUTCDateTime());
+        $runReport = new Mh1CronJobReport($cronJob, $this->now());
 
         $this->entityManager->persist($runReport);
         $this->entityManager->flush();
@@ -36,15 +31,13 @@ class DoctrineCronJobLogService implements CronJobLogServiceInterface
         return $runReport;
     }
 
-    /**
-     * @inheritDoc
-     */
+    #[\Override]
     public function logEnd(
         CronJobReportInterface $runReport,
-        ?int                   $exitCode,
-        string                 $output
+        ?int $exitCode,
+        string $output,
     ): CronJobReportInterface {
-        $endTime = DateTimeHelper::getUTCDateTime();
+        $endTime = $this->now();
         $runReport->setEndTime($endTime);
         $runReport->setExitCode($exitCode);
         $runReport->setOutput($output);
@@ -54,5 +47,13 @@ class DoctrineCronJobLogService implements CronJobLogServiceInterface
         $this->entityManager->flush();
 
         return $runReport;
+    }
+
+    /**
+     * The reports hold DateTime objects in UTC.
+     */
+    private function now(): DateTime
+    {
+        return DateTime::createFromImmutable($this->clock->now())->setTimezone(new DateTimeZone('UTC'));
     }
 }
