@@ -13,8 +13,11 @@ use MH1\CronBundle\Entity\Mh1CronJobReport;
  */
 final class Mh1CronJobReportRepository extends EntityRepository
 {
+    /**
+     * The run that started last, also while it still runs and has no end time.
+     */
     public function findLastExecutionByJob(Mh1CronJob $cronJob): ?Mh1CronJobReport
     {
-        return $this->findOneBy(['cronJob' => $cronJob], ['endTime' => 'DESC']);
+        return $this->findOneBy(['cronJob' => $cronJob], ['startTime' => 'DESC']);
     }
 }

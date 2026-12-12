@@ -76,7 +76,7 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
         $this->createJob('* 12 * * *', true);
         $this->store();
 
-        self::assertSame([], $this->service()->getScheduledJobs());
+        self::assertSame([], $this->ids($this->service()->getScheduledJobs()));
     }
 
     public function testStalledJobThatMissedNoRunIsNotStarted(): void
@@ -86,7 +86,29 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
         $this->createReport($job, '2026-12-10 12:00:00', '2026-12-10 12:01:00');
         $this->store();
 
-        self::assertSame([], $this->service()->getScheduledJobs());
+        self::assertSame([], $this->ids($this->service()->getScheduledJobs()));
+    }
+
+    public function testStalledJobIsNotStartedWhileItStillRuns(): void
+    {
+        self::mockTime('2026-12-11 23:11:00 UTC');
+        $job = $this->createJob('10 23 * * *', true);
+        $this->createReport($job, '2026-12-10 23:10:00', '2026-12-10 23:13:00');
+        $this->createReport($job, '2026-12-11 23:10:00', null);
+        $this->store();
+
+        self::assertSame([], $this->ids($this->service()->getScheduledJobs()));
+    }
+
+    public function testStalledJobWhoseLastRunFinishedStartsAgain(): void
+    {
+        self::mockTime('2026-12-11 23:11:00 UTC');
+        $job = $this->createJob('10 23 * * *', true);
+        $this->createReport($job, '2026-12-09 23:10:00', '2026-12-09 23:13:00');
+        $this->createReport($job, '2026-12-10 23:10:00', '2026-12-10 23:13:00');
+        $this->store();
+
+        self::assertSame([$job->getId()->toString()], $this->ids($this->service()->getScheduledJobs()));
     }
 
     private function service(): DoctrineCronJobService

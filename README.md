@@ -75,6 +75,10 @@ For example, you have a job that runs every night at 1 AM, but for some reason (
 the jobs are not executed between 0:30 AM and 3 AM.
 If `executeStalled` (`execute_stalled` DB column) is set to true, the job will be executed after the maintenance window at 3 AM.
 
+The runner looks at the job's latest report by start time. While that run has no end time, the job is not
+started as a stalled one, only on its regular schedule. A run whose runner was killed never gets an end time, so
+such a job waits for its next regular slot.
+
 ## Installation
 
 ### Step 1: Download the Bundle
@@ -247,6 +251,9 @@ mh1_cron:
 - The report times `startTime` and `endTime` are mapped to the bundle's type `mh1_cron_utc_datetime` instead of
   `datetime`. It stores UTC and reads UTC back, whatever the application maps `datetime` to and whatever PHP's
   default time zone, and declares the same `DATETIME` column, so the schema does not change.
+- A stalled job is no longer started again while its last run still goes on: the runner reads the latest report
+  by start time, not by end time. A run that never got an end time, because its runner was killed, now holds the
+  stalled start back until the job's next regular slot.
 - `Mh1CronJobReport` belongs to an `Mh1CronJob`: its constructor and `setCronJob()` throw an
   `InvalidArgumentException` for any other `CronJobInterface`.
 - The classes declare native types, and their subclasses must match them: the properties of `Mh1CronJob`,

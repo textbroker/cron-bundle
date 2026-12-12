@@ -33,6 +33,20 @@ final class Mh1CronJobReportRepositoryTest extends DatabaseTestCase
         self::assertSame($latest->getId(), $lastExecution->getId());
     }
 
+    public function testLastExecutionIsTheRunningOne(): void
+    {
+        $job = $this->createJob('10 23 * * *', true);
+        $this->createReport($job, '2026-12-10 23:10:00', '2026-12-10 23:13:00');
+        $running = $this->createReport($job, '2026-12-11 23:10:00', null);
+        $this->store();
+
+        $lastExecution = $this->repository()->findLastExecutionByJob($this->reloadJob($job->getId()));
+
+        self::assertNotNull($lastExecution);
+        self::assertSame($running->getId(), $lastExecution->getId());
+        self::assertNull($lastExecution->getEndTime());
+    }
+
     private function repository(): Mh1CronJobReportRepository
     {
         $repository = $this->entityManager->getRepository(Mh1CronJobReport::class);
