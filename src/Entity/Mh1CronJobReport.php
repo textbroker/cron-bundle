@@ -21,7 +21,7 @@ class Mh1CronJobReport implements CronJobReportInterface
     #[ORM\GeneratedValue(strategy: 'IDENTITY')]
     private int $id;
 
-    #[ORM\ManyToOne(targetEntity: Mh1CronJob::class, cascade: ['persist', 'remove'], inversedBy: 'cronJobReports')]
+    #[ORM\ManyToOne(targetEntity: Mh1CronJob::class, cascade: ['persist', 'remove'], inversedBy: 'reports')]
     #[ORM\JoinColumn(nullable: false)]
     private Mh1CronJob $cronJob;
 
