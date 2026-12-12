@@ -1,0 +1,117 @@
+#!/usr/bin/env ansible-playbook
+
+---
+
+- hosts: localhost
+  connection: local
+  become: no
+  gather_facts: no
+
+  vars:
+    project_dir: "{{ playbook_dir }}/.."
+    composer_install_dir: "{{ project_dir }}"
+    php_version: "8.5"
+    # the agent's default php is older than the bundle allows, so composer runs on php{{ php_version }} too
+    composer: "php{{ php_version }} \"$(command -v composer)\""
+    # the Symfony version our applications run
+    symfony_version: "7.4"
+
+  roles:
+    - { role: artifact, archive_dir: "{{ project_dir }}" }
+
+  tasks:
+    - name: "check the syntax and compile-time deprecations"
+      shell: >-
+        ! (find src tests -name '*.php' -print0
+        | xargs -0 -n1 php{{ php_version }} -d error_reporting=-1 -d display_errors=1 -l 2>&1
+        | grep -vE '^No syntax errors|^$')
+      args:
+        chdir: "{{ project_dir }}"
+      tags:
+        - lint
+
+    - name: "run phpstan"
+      command: "php{{ php_version }} vendor/bin/phpstan analyse --no-progress --memory-limit=-1"
+      args:
+        chdir: "{{ project_dir }}"
+      tags:
+        - lint
+
+    - name: "run rector"
+      command: "php{{ php_version }} vendor/bin/rector process --dry-run --no-progress-bar"
+      args:
+        chdir: "{{ project_dir }}"
+      tags:
+        - lint
+
+    - name: "run tests"
+      shell: "php{{ php_version }} -d pcov.enabled=1 -d pcov.directory=\"$(pwd)\" -d 'pcov.exclude=~/vendor/~' vendor/bin/phpunit --coverage-clover var/cache/phpunit/clover.xml --coverage-html var/cache/phpunit"
+      args:
+        chdir: "{{ project_dir }}"
+      tags:
+        - test
+
+    - name: "clear var/cache"
+      shell: "rm -rf var/cache/*"
+      args:
+        chdir: "{{ project_dir }}"
+      tags:
+        - dev-dependencies
+
+    # update rather than install: composer.lock is not versioned, and one left over from an earlier build must not decide the versions
+    - name: "install dev dependencies"
+      composer:
+        command: update
+        working_dir: "{{ project_dir }}"
+        executable: "php{{ php_version }}"
+        no_dev: no
+      tags:
+        - dev-dependencies
+
+    - name: "list the Symfony packages"
+      shell: "{{ composer }} show --name-only 'symfony/*'"
+      args:
+        chdir: "{{ project_dir }}"
+      register: symfony_packages
+      tags:
+        - dev-dependencies
+
+    - name: "move every Symfony package to {{ symfony_version }}"
+      shell: >-
+        {{ composer }} update --with-all-dependencies --no-interaction --no-progress
+        {{ symfony_packages.stdout_lines | map('trim') | reject('match', 'symfony/(polyfill-|.+-contracts$)')
+        | map('regex_replace', '$', ':' ~ symfony_version ~ '.*') | map('quote') | map('regex_replace', '^', '--with ') | join(' ') }}
+      args:
+        chdir: "{{ project_dir }}"
+      tags:
+        - dev-dependencies
+
+    - name: "list the installed Symfony versions"
+      shell: "{{ composer }} show 'symfony/*'"
+      args:
+        chdir: "{{ project_dir }}"
+      register: symfony_versions
+      tags:
+        - dev-dependencies
+
+    - name: "check that every Symfony package is on {{ symfony_version }}"
+      assert:
+        that: symfony_mismatches | length == 0
+        fail_msg: "Not on Symfony {{ symfony_version }}: {{ symfony_mismatches }}"
+        quiet: yes
+      vars:
+        symfony_mismatches: "{{ symfony_versions.stdout_lines | reject('match', 'symfony/(polyfill-|[^ ]+-contracts )') | reject('match', '[^ ]+ +v?' ~ (symfony_version | regex_escape) ~ '[.]') | list }}"
+      tags:
+        - dev-dependencies
+
+    - name: "install prod dependencies"
+      composer:
+        command: install
+        working_dir: "{{ project_dir }}"
+        executable: "php{{ php_version }}"
+        no_dev: yes
+      environment:
+        SYMFONY_ENV: prod
+        APP_ENV: prod
+      tags:
+        - prod-dependencies
