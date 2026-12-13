@@ -5,10 +5,10 @@ def newParameters = []
 newParameters = getDefaultParameters()
 
 triggers = getGitHubBuildTriggers(
-        'textbroker/cron-bundle', // full_repository_name
-        false, //triggerNightlyOnDevelopPush
-        false, //triggerTestingOnReleasePush
-        false //triggerProductionOnMasterPush
+        'textbroker/cron-bundle',
+        false,
+        false,
+        false
     )
 
 properties([
