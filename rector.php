@@ -21,7 +21,7 @@ return RectorConfig::configure()
     ->withPhpSets()
     ->withPreparedSets(deadCode: true, codeQuality: true, typeDeclarations: true)
     ->withAttributesSets(true, true, sensiolabs: true)
-    // Applications extend, implement or call these, so Rector must not change their parameter or return types.
+    // Applications extend or implement these, so Rector must not change signatures their subclasses override.
     ->withTypeGuardedClasses([
         AbstractCronCommand::class,
         CronCommandHelperServiceInterface::class,

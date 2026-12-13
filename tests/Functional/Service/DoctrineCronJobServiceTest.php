@@ -167,10 +167,9 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
     }
 
     /**
-     * Both commands have released their locks, and their runners record both end times during the one wait. The
-     * entity manager still holds both reports without end time, so each job sees its end time only by refreshing its
-     * report. The hourly run ended at 09:30, before the 10:00 slot; the other one at 10:25, after its 10:20 slot.
-     * Judged by each other's end time, both answers would turn.
+     * Both runners record their end during the one wait, and each job is judged by its own refreshed report: the
+     * hourly run ended at 09:30, before the 10:00 slot; the other at 10:25, after its 10:20 slot. Swapped end times
+     * would flip both results.
      */
     public function testStalledJobsWithoutEndTimeShareOneWait(): void
     {
@@ -197,9 +196,9 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
     }
 
     /**
-     * The jobs that waited are decided by their own schedule and reports, and keep their place among the others: the
-     * hourly run ended at 09:30 during the wait, before the 10:00 slot; the quarter-past run is still open after the
-     * wait, and the run before it ended at 09:10, before the 09:15 slot. The last job is due at noon only.
+     * Each waiting job is judged by its own schedule and report and keeps its position in the result: the hourly run
+     * ended at 09:30 during the wait, before the 10:00 slot; the quarter-past run is still open after the wait, and
+     * its previous run ended at 09:10, before the 09:15 slot. The last job is due only at noon.
      */
     public function testJobsThatWaitedAreDecidedByThemselvesInTheirPlace(): void
     {

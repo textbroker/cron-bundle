@@ -47,8 +47,8 @@ final class TestKernel extends Kernel
     }
 
     /**
-     * The kernel is configured in this class. In debug mode FrameworkBundle writes config/reference.php into the
-     * config directory, which must not land in the test sources.
+     * In debug mode FrameworkBundle writes reference.php into the config directory; the cache directory keeps that
+     * file out of the repository.
      */
     private function getConfigDir(): string
     {

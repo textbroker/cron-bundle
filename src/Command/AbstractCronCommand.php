@@ -10,7 +10,7 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
- * Only one instance of the command runs at a time, guarded by a lock. Another instance exits with SKIPPED instead.
+ * Runs one instance at a time: an instance that finds the command's lock taken exits with SKIPPED.
  */
 abstract class AbstractCronCommand extends Command
 {

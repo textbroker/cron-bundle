@@ -14,8 +14,8 @@ use Doctrine\DBAL\Types\Exception\InvalidType;
 use Doctrine\DBAL\Types\Type;
 
 /**
- * DATETIME column of the report times, written in UTC and read back as a DateTime in UTC, whatever PHP's default time
- * zone. Extends Type directly because DBAL deprecates DateTimeType.
+ * Stores the report times in UTC and reads them back as UTC DateTime, whatever PHP's default time zone. Extends Type
+ * because DBAL deprecates DateTimeType.
  */
 final class UtcDateTimeType extends Type
 {

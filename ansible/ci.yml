@@ -11,9 +11,8 @@
     project_dir: "{{ playbook_dir }}/.."
     composer_install_dir: "{{ project_dir }}"
     php_version: "8.5"
-    # the agent's default php is too old for this package
     composer: "php{{ php_version }} \"$(command -v composer)\""
-    # the Symfony version our applications run
+    # our applications run 7.4; Symfony packages required only indirectly would otherwise install as 8.x
     symfony_version: "7.4"
 
   roles:
@@ -58,7 +57,7 @@
       tags:
         - dev-dependencies
 
-    # composer.lock is not in git, and a stale one from an earlier build must not pick the versions
+    # update, not install: master builds do not clean the workspace, so an earlier build's composer.lock would pin old versions
     - name: "install dev dependencies"
       composer:
         command: update

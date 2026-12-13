@@ -63,10 +63,6 @@ final class CronRunCommandTest extends DatabaseTestCase
         self::assertStringContainsString('Command "test:missing" is not defined.', (string) $reports[0]->getOutput());
     }
 
-    /**
-     * The job missed its slot half an hour ago, so the first runner starts it. The second runner comes while that run
-     * still goes on, and must not start the job a second time.
-     */
     public function testStalledJobIsNotStartedAgainWhileItRuns(): void
     {
         $job = $this->createJob($this->scheduleHalfAnHourAway(), true);
@@ -145,8 +141,8 @@ final class CronRunCommandTest extends DatabaseTestCase
     }
 
     /**
-     * A schedule with one slot an hour, half an hour away from now on both sides, so that the job is never due while
-     * the test runs. The runner processes read the time of day, which the test cannot mock.
+     * One slot an hour, half an hour from now on both sides, so the job is never due during the test. The runner
+     * processes read the real clock, which the test cannot mock.
      */
     private function scheduleHalfAnHourAway(): string
     {

@@ -11,15 +11,15 @@ interface CronJobInterface
     public function getDescription(): ?string;
 
     /**
-     * The name of the console command, e.g. "app:fetch:data". The runner passes it as a single argument, so it
-     * cannot carry options or arguments.
+     * A command name only, e.g. "app:fetch:data": the runner passes it as one argument, so options and arguments do
+     * not work.
      */
     public function getCommand(): string;
 
     public function isEnabled(): bool;
 
     /**
-     * The schedule in crontab syntax, e.g. "5 * * * *".
+     * Crontab syntax, e.g. "5 * * * *".
      */
     public function getSchedule(): string;
 }

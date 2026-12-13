@@ -47,15 +47,13 @@ final class DoctrineCronJobService extends AbstractCronJobService
     }
 
     /**
-     * The due jobs, plus the jobs with executeStalled whose schedule had a slot between the end of their last
-     * execution, the one that started last, and the given time.
+     * The due jobs, plus each executeStalled job whose schedule had a slot between the end of its last run (the one
+     * that started last) and the given time.
      *
-     * A last execution without end time is still running while its command holds its lock, and the job is not started
-     * as stalled. A free lock means the command has ended and its runner records the end at its next check, so the
-     * reports of all such jobs are read again after a single wait per call. A report still without end time belongs
-     * to a killed run: the job is judged by its latest recorded end time, and is not started if there is none.
-     * Commands that do not extend AbstractCronCommand take no lock, so a run of theirs that is still going counts as
-     * killed.
+     * A run without end time counts as running while its command holds the lock. With the lock free, the service
+     * waits once for the runner to record the end; a report still open after that belongs to a killed run, and the
+     * job is judged by its latest recorded end time, or not started without one. Commands that do not extend
+     * AbstractCronCommand take no lock, so their open runs count as killed.
      *
      * @return list<Mh1CronJob>
      */

@@ -69,9 +69,6 @@ abstract class DatabaseTestCase extends KernelTestCase
         return $report;
     }
 
-    /**
-     * Writes the pending changes and empties the identity map, so that the next read comes from the database.
-     */
     protected function store(): void
     {
         $this->entityManager->flush();

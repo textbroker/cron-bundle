@@ -22,7 +22,6 @@ abstract class AbstractCronJobService implements CronJobServiceInterface
     protected readonly string $executionTimeZone;
 
     /**
-     * @param string      $consolePath       path to bin/console
      * @param int         $checkInterval     milliseconds between the checks whether the started jobs still run
      * @param string|null $executionTimeZone time zone of the schedules, null for PHP's default
      * @param string|null $phpExecutablePath PHP binary to run bin/console with, null or empty to run bin/console
