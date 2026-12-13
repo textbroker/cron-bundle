@@ -118,8 +118,7 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
     }
 
     /**
-     * The command has released its lock, and the report is still open after the wait: the run was killed, and the job
-     * is judged by the run before it. Judged by the start of the killed run, it would not start.
+     * Judged by the start of the killed run, it would not start.
      */
     public function testStalledJobWhoseRunWasKilledStartsAgain(): void
     {
@@ -139,14 +138,9 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
     {
         // Judged by the start of the run or by the end of the run before it, the 10:00 slot would count as missed
         yield 'an end after the last slot' => ['2026-12-11 10:29:59', false];
-        // Without refresh() the entity manager keeps the report without end time, and the job would not start
         yield 'an end before the last slot' => ['2026-12-11 09:30:00', true];
     }
 
-    /**
-     * The command has released its lock, and the runner that started it records the end time while the service waits.
-     * The job is judged by that end time.
-     */
     #[DataProvider('provideEndTimesRecordedWhileTheServiceWaits')]
     public function testStalledJobIsJudgedByTheEndTimeRecordedWhileTheServiceWaits(string $endTime, bool $expectedStarted): void
     {
@@ -429,7 +423,7 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
     }
 
     /**
-     * Takes the lock the command takes while it runs, until the kernel shuts down.
+     * Held until the kernel shuts down.
      */
     private function lockAsTheRunningCommand(string $command): void
     {
@@ -438,10 +432,6 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
         self::assertTrue($helperService->lockCommand($command));
     }
 
-    /**
-     * A lock store that fails from the given operation on, like a store whose directory is not writable or whose
-     * server is down.
-     */
     private function failingStore(string $failingOperation): PersistingStoreInterface
     {
         return new class($failingOperation) implements PersistingStoreInterface {

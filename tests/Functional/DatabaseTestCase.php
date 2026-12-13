@@ -13,9 +13,6 @@ use MH1\CronBundle\Entity\Mh1CronJobReport;
 use Ramsey\Uuid\UuidInterface;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 
-/**
- * Boots the test kernel on a new database file.
- */
 abstract class DatabaseTestCase extends KernelTestCase
 {
     protected EntityManagerInterface $entityManager;
@@ -29,7 +26,6 @@ abstract class DatabaseTestCase extends KernelTestCase
         self::assertInstanceOf(EntityManagerInterface::class, $entityManager);
         $this->entityManager = $entityManager;
 
-        // The connection opens on the first query, so the file can be replaced up to here
         $databaseFile = $entityManager->getConnection()->getParams()['path'] ?? '';
         if (file_exists($databaseFile)) {
             unlink($databaseFile);

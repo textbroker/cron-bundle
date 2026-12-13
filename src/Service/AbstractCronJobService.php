@@ -22,12 +22,11 @@ abstract class AbstractCronJobService implements CronJobServiceInterface
     protected readonly string $executionTimeZone;
 
     /**
-     * @param int         $checkInterval     milliseconds between the checks whether the started jobs still run
-     * @param string|null $executionTimeZone time zone of the schedules, null for PHP's default
-     * @param string|null $phpExecutablePath PHP binary to run bin/console with, null or empty to run bin/console
-     *                                       itself
+     * @param int         $checkInterval     milliseconds
+     * @param string|null $executionTimeZone null for PHP's default
+     * @param string|null $phpExecutablePath null or empty to run bin/console itself
      *
-     * @throws InvalidArgumentException if the check interval is not greater than 1
+     * @throws InvalidArgumentException
      */
     public function __construct(
         protected readonly CronJobLogServiceInterface $cronJobLogService,
@@ -105,8 +104,6 @@ abstract class AbstractCronJobService implements CronJobServiceInterface
     }
 
     /**
-     * Waits until every process has finished and logs the end of each.
-     *
      * @param list<CronJobProcess> $processes
      */
     protected function checkRunning(array $processes): void

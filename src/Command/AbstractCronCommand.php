@@ -9,9 +9,6 @@ use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
-/**
- * Runs one instance at a time: an instance that finds the command's lock taken exits with SKIPPED.
- */
 abstract class AbstractCronCommand extends Command
 {
     public const int SKIPPED = 19;

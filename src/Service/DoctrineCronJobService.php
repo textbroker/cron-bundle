@@ -106,8 +106,7 @@ final class DoctrineCronJobService extends AbstractCronJobService
     }
 
     /**
-     * Whether a process holds the lock AbstractCronCommand::execute() takes for the job's command. A failing lock
-     * store counts as held, as the command cannot take the lock either. autoRelease is off, so the destructor does not
+     * Checks the lock that AbstractCronCommand::execute() takes. autoRelease is off, so the destructor does not
      * call a failing store again outside the try.
      */
     private function isCommandLocked(Mh1CronJob $job): bool

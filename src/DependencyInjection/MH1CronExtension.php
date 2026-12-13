@@ -36,7 +36,6 @@ final class MH1CronExtension extends Extension implements PrependExtensionInterf
         /** @var array<string, string|int|null> $config */
         $config = $this->processConfiguration(new Configuration(), $configs);
 
-        // An option left at null keeps the default from parameters.yaml
         foreach (self::PARAMETERS as $option => $parameter) {
             if (isset($config[$option])) {
                 $container->setParameter($parameter, $config[$option]);

@@ -10,10 +10,6 @@ use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Clock\DatePoint;
 use Symfony\Component\Clock\MockClock;
 
-/**
- * A mock clock that runs a callback each time it is asked to sleep, to change the database while the code under test
- * waits.
- */
 final readonly class SleepCallbackClock implements ClockInterface
 {
     /**

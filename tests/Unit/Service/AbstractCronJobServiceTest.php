@@ -17,10 +17,6 @@ use Symfony\Component\Process\Process;
 
 final class AbstractCronJobServiceTest extends TestCase
 {
-    /**
-     * The process of the first job cannot start, the one of the second has exited with 3. The runner reports the end
-     * of both.
-     */
     public function testFailingJobsAreReportedWithTheirExitCode(): void
     {
         $notStarting = self::createStub(Process::class);

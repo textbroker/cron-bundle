@@ -9,9 +9,9 @@ use MH1\CronBundle\Model\CronJobInterface;
 interface CronJobServiceInterface
 {
     /**
-     * Runs the given jobs, by default the scheduled ones, and returns when all of them have finished.
+     * Returns when every started job has finished.
      *
-     * @param iterable<CronJobInterface>|null $cronJobs
+     * @param iterable<CronJobInterface>|null $cronJobs null for the scheduled ones
      */
     public function execute(?iterable $cronJobs = null): void;
 }

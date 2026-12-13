@@ -19,9 +19,6 @@ final class Mh1CronJobReportRepositoryTest extends DatabaseTestCase
         self::assertNull($this->repository()->findLastExecutionByJob($this->reloadJob($job->getId())));
     }
 
-    /**
-     * The run that started first ended last.
-     */
     public function testLastExecutionIsTheOneThatStartedLast(): void
     {
         $job = $this->createJob('10 23 * * *', true);

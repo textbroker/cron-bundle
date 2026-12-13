@@ -92,17 +92,11 @@ final class CronRunCommandTest extends DatabaseTestCase
         self::assertSame(0, $reports[1]->getExitCode());
         self::assertStringContainsString('released', (string) $reports[1]->getOutput());
 
-        // The run has finished, and the next slot is half an hour away
         $this->runner()->mustRun();
         self::assertSame(1, $this->countStarts());
         self::assertCount(2, $this->findReports($job->getId()));
     }
 
-    /**
-     * The runner and then the job process are killed, so the run's report never gets an end time. While the job
-     * process still holds its lock, the next runner leaves the job alone; once it is gone, the next runner catches up
-     * the missed slot again.
-     */
     public function testStalledJobWhoseRunWasKilledStartsAgain(): void
     {
         $job = $this->createJob($this->scheduleHalfAnHourAway(), true);
@@ -141,17 +135,13 @@ final class CronRunCommandTest extends DatabaseTestCase
     }
 
     /**
-     * One slot an hour, half an hour from now on both sides, so the job is never due during the test. The runner
-     * processes read the real clock, which the test cannot mock.
+     * The runner processes read the real clock, which the test cannot mock.
      */
     private function scheduleHalfAnHourAway(): string
     {
         return \sprintf('%d * * * *', ((int) gmdate('i') + 30) % 60);
     }
 
-    /**
-     * bin/console mh1:cron:run as a process of its own, as a crontab starts it.
-     */
     private function runner(): Process
     {
         $process = new Process([\PHP_BINARY, __DIR__ . '/../bin/console', 'mh1:cron:run']);
@@ -180,7 +170,7 @@ final class CronRunCommandTest extends DatabaseTestCase
     }
 
     /**
-     * @return list<int> the process ids of the started sleep commands
+     * @return list<int>
      */
     private function startedPids(): array
     {

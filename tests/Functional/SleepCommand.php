@@ -12,10 +12,6 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
-/**
- * A job for the runner: writes its pid to the started file and sleeps until the test creates the release file, at
- * most MAX_SECONDS. As an AbstractCronCommand it holds the command lock while it runs.
- */
 #[AsCommand(name: 'test:sleep')]
 final class SleepCommand extends AbstractCronCommand
 {

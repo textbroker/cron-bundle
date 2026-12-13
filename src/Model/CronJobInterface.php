@@ -18,8 +18,5 @@ interface CronJobInterface
 
     public function isEnabled(): bool;
 
-    /**
-     * Crontab syntax, e.g. "5 * * * *".
-     */
     public function getSchedule(): string;
 }

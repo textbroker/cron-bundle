@@ -8,9 +8,6 @@ use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaValidator;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 
-/**
- * What doctrine:schema:validate --skip-sync checks in an application that uses the bundle.
- */
 final class MappingTest extends KernelTestCase
 {
     public function testMappingIsValid(): void

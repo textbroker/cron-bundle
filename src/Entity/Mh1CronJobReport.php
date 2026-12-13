@@ -37,9 +37,6 @@ class Mh1CronJobReport implements CronJobReportInterface
     #[ORM\Column(type: Types::INTEGER, nullable: true)]
     private ?int $duration = null;
 
-    /**
-     * @throws InvalidArgumentException if the job is not an Mh1CronJob
-     */
     public function __construct(
         CronJobInterface $cronJob,
         #[ORM\Column(type: UtcDateTimeType::NAME)]
@@ -67,9 +64,6 @@ class Mh1CronJobReport implements CronJobReportInterface
         return $this->cronJob;
     }
 
-    /**
-     * @throws InvalidArgumentException if the job is not an Mh1CronJob
-     */
     public function setCronJob(CronJobInterface $cronJob): CronJobReportInterface
     {
         if (!$cronJob instanceof Mh1CronJob) {

@@ -49,9 +49,6 @@ final readonly class DoctrineCronJobLogService implements CronJobLogServiceInter
         return $runReport;
     }
 
-    /**
-     * The reports hold DateTime objects in UTC.
-     */
     private function now(): DateTime
     {
         return DateTime::createFromImmutable($this->clock->now())->setTimezone(new DateTimeZone('UTC'));
