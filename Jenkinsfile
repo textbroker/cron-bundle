@@ -14,7 +14,6 @@ triggers = getGitHubBuildTriggers(
 properties([
     disableConcurrentBuilds(),
 
-    // only keep last 10 builds
     [$class: 'BuildDiscarderProperty', strategy: [$class: 'LogRotator', numToKeepStr: '10']],
 
     pipelineTriggers(triggers),

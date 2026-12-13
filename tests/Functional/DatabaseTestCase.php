@@ -29,7 +29,7 @@ abstract class DatabaseTestCase extends KernelTestCase
         self::assertInstanceOf(EntityManagerInterface::class, $entityManager);
         $this->entityManager = $entityManager;
 
-        // the connection opens on the first query, so the file can be replaced up to here
+        // The connection opens on the first query, so the file can be replaced up to here
         $databaseFile = $entityManager->getConnection()->getParams()['path'] ?? '';
         if (file_exists($databaseFile)) {
             unlink($databaseFile);

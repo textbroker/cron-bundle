@@ -16,20 +16,17 @@ use Symfony\Component\Process\Process;
 
 abstract class AbstractCronJobService implements CronJobServiceInterface
 {
-    /**
-     * microseconds
-     */
+    /** Microseconds. */
     protected readonly int $checkInterval;
 
     protected readonly string $executionTimeZone;
 
     /**
-     * @param string      $consolePath       path to bin/console, e.g. "/var/www/project/bin/console"
-     * @param int         $checkInterval     milliseconds to wait between the checks whether a job is still running,
-     *                                       greater than 1
-     * @param string|null $executionTimeZone the time zone the schedules are read in, by default PHP's default one
-     * @param string|null $phpExecutablePath the PHP binary that runs bin/console, e.g. "/usr/local/php/bin/php", by
-     *                                       default bin/console runs on its own
+     * @param string      $consolePath       path to bin/console
+     * @param int         $checkInterval     milliseconds between the checks whether the started jobs still run
+     * @param string|null $executionTimeZone time zone of the schedules, null for PHP's default
+     * @param string|null $phpExecutablePath PHP binary to run bin/console with, null or empty to run bin/console
+     *                                       itself
      *
      * @throws InvalidArgumentException if the check interval is not greater than 1
      */

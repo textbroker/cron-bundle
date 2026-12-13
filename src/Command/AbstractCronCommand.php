@@ -25,7 +25,6 @@ abstract class AbstractCronCommand extends Command
     final protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $name = $this->getName() ?? '';
-        // if command lock can be acquired => not running currently
         if ($this->helperService->lockCommand($name)) {
             return $this->executeCronCommand($input, $output);
         }

@@ -12,10 +12,6 @@ use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\Process\Process;
 
-/**
- * The runner starts the jobs through bin/console of the test kernel. They run the sleep command, which waits for the
- * release file.
- */
 final class CronRunCommandTest extends DatabaseTestCase
 {
     private const int SIGKILL = 9;
@@ -100,7 +96,7 @@ final class CronRunCommandTest extends DatabaseTestCase
         self::assertSame(0, $reports[1]->getExitCode());
         self::assertStringContainsString('released', (string) $reports[1]->getOutput());
 
-        // the run has finished, and the next slot is half an hour away
+        // The run has finished, and the next slot is half an hour away
         $this->runner()->mustRun();
         self::assertSame(1, $this->countStarts());
         self::assertCount(2, $this->findReports($job->getId()));

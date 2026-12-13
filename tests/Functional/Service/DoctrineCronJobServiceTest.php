@@ -54,7 +54,7 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
     #[DataProvider('provideTimeZones')]
     public function testScheduleIsReadInTheExecutionTimeZone(string $executionTimeZone, bool $expectedDue): void
     {
-        // 10:30 in Los Angeles
+        // 18:30 UTC, the time checked below, is 10:30 in Los Angeles
         $this->createJob('30 10 * * *', false);
         $this->store();
 
@@ -137,9 +137,9 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
      */
     public static function provideEndTimesRecordedWhileTheServiceWaits(): iterable
     {
-        // the start of the run, and the end of the run before it, would both have the 10:00 slot missed
+        // Judged by the start of the run or by the end of the run before it, the 10:00 slot would count as missed
         yield 'an end after the last slot' => ['2026-12-11 10:29:59', false];
-        // the entity manager still holds the report without end time, unless it reads the report again
+        // Without refresh() the entity manager keeps the report without end time, and the job would not start
         yield 'an end before the last slot' => ['2026-12-11 09:30:00', true];
     }
 
@@ -155,7 +155,7 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
         $open = $this->createReport($job, '2026-12-11 09:00:00', null);
         $this->store();
         $connection = $this->entityManager->getConnection();
-        // the runner writes the end in a process of its own, past this entity manager
+        // The runner writes the end in a process of its own, past this entity manager
         Clock::set(new SleepCallbackClock(
             new MockClock('2026-12-11 10:30:00 UTC'),
             static function () use ($connection, $open, $endTime): void {
@@ -197,9 +197,9 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
     }
 
     /**
-     * The jobs that waited are decided by their own schedule and their own reports, and keep their place among the
-     * others: the hourly run ended at 09:30 during the wait, before the 10:00 slot; the quarter-past run is still open
-     * after it, and the run before it ended at 09:10, before the 09:15 slot. The last job is due at noon only.
+     * The jobs that waited are decided by their own schedule and reports, and keep their place among the others: the
+     * hourly run ended at 09:30 during the wait, before the 10:00 slot; the quarter-past run is still open after the
+     * wait, and the run before it ended at 09:10, before the 09:15 slot. The last job is due at noon only.
      */
     public function testJobsThatWaitedAreDecidedByThemselvesInTheirPlace(): void
     {
@@ -440,8 +440,8 @@ final class DoctrineCronJobServiceTest extends DatabaseTestCase
     }
 
     /**
-     * A lock store that fails from the given operation on, the way a store fails whose directory is not writable or
-     * whose server goes down.
+     * A lock store that fails from the given operation on, like a store whose directory is not writable or whose
+     * server is down.
      */
     private function failingStore(string $failingOperation): PersistingStoreInterface
     {

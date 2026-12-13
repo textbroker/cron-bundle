@@ -47,15 +47,15 @@ final class DoctrineCronJobService extends AbstractCronJobService
     }
 
     /**
-     * The jobs that are due, and the jobs set to execute stalled runs whose schedule had a run between an end time and
-     * the given time. That end time is the one of the execution that started last.
+     * The due jobs, plus the jobs with executeStalled whose schedule had a slot between the end of their last
+     * execution, the one that started last, and the given time.
      *
-     * An execution without end time is one whose end the runner has not recorded (yet). While the lock its command
-     * takes is held, the run goes on and the job does not run. A free lock means the command has ended, and the runner
-     * that started it records the end at its next check of its processes. The reports of all such jobs are read again
-     * after one wait for that check, so a call waits at most once. Still without end time then, the run was killed, and
-     * the end time is the latest one of all the executions of the job. Commands that do not extend AbstractCronCommand
-     * take no lock, so a run of theirs that goes on is treated the same way.
+     * A last execution without end time is still running while its command holds its lock, and the job is not started
+     * as stalled. A free lock means the command has ended and its runner records the end at its next check, so the
+     * reports of all such jobs are read again after a single wait per call. A report still without end time belongs
+     * to a killed run: the job is judged by its latest recorded end time, and is not started if there is none.
+     * Commands that do not extend AbstractCronCommand take no lock, so a run of theirs that is still going counts as
+     * killed.
      *
      * @return list<Mh1CronJob>
      */
@@ -108,9 +108,9 @@ final class DoctrineCronJobService extends AbstractCronJobService
     }
 
     /**
-     * Whether a process holds the lock that AbstractCronCommand::execute() takes for the command of the job. A lock
-     * store that throws counts as held, as the command could not take the lock either. The lock is released here and
-     * not on destruction, which would call the failing store again outside this check.
+     * Whether a process holds the lock AbstractCronCommand::execute() takes for the job's command. A failing lock
+     * store counts as held, as the command cannot take the lock either. autoRelease is off, so the destructor does not
+     * call a failing store again outside the try.
      */
     private function isCommandLocked(Mh1CronJob $job): bool
     {
@@ -137,9 +137,8 @@ final class DoctrineCronJobService extends AbstractCronJobService
     }
 
     /**
-     * Waits until the runners that started the commands of the reports have had the time to record their ends, then
-     * reads the reports again: up to one check interval until a runner's next check, and one more for writing the end.
-     * The reports are refreshed, as the entity manager would otherwise return the instances it already holds.
+     * Sleeps two check intervals, up to one until the runner's next check of its processes and one for writing the
+     * end, then refreshes the reports: a query would return the instances the entity manager already holds.
      *
      * @param array<Mh1CronJobReport> $reports
      */
