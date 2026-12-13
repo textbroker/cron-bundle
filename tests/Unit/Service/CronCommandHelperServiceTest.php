@@ -1,102 +1,64 @@
 <?php
+
 declare(strict_types=1);
 
 namespace MH1\CronBundle\Tests\Unit\Service;
 
+use MH1\CronBundle\Command\AbstractCronCommand;
 use MH1\CronBundle\Service\CronCommandHelperService;
-use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\Console\Output\OutputInterface;
+use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\Lock\LockFactory;
-use Symfony\Component\Lock\SharedLockInterface;
+use Symfony\Component\Lock\Store\InMemoryStore;
 
-class CronCommandHelperServiceTest extends TestCase
+final class CronCommandHelperServiceTest extends TestCase
 {
-    private const LOCK_PREFIX = 'sample_lockPrefix_';
+    private const string LOCK_PREFIX = 'sample_lockPrefix_';
 
-    /**
-     * @var CronCommandHelperService
-     */
-    private $helperService;
+    private LockFactory $lockFactory;
 
-    /**
-     * @var MockObject|LockFactory
-     */
-    private $lockMock;
-
+    #[\Override]
     protected function setUp(): void
     {
-        $this->lockMock = $this->createMock(LockFactory::class);
-        $this->helperService = new CronCommandHelperService(
-            $this->lockMock,
-            self::LOCK_PREFIX
-        );
+        $this->lockFactory = new LockFactory(new InMemoryStore());
     }
 
     public function testCommandIsLocked(): void
     {
-        $cronName = 'app:cron:sample';
+        $output = new BufferedOutput();
 
-        /** @var OutputInterface|MockObject $output */
-        $output = $this->createMock(OutputInterface::class);
-        $output->expects(self::once())
-               ->method('writeln')
-               ->with('The command is already running in another process.')
-        ;
-
-        $this->helperService->trackCommandIsLocked($output, $cronName);
+        self::assertSame(AbstractCronCommand::SKIPPED, $this->createHelperService()->trackCommandIsLocked($output, 'app:cron:sample'));
+        self::assertSame('The command is already running in another process.' . \PHP_EOL, $output->fetch());
     }
 
     public function testGetLockName(): void
     {
-        $cronName = 'app:cron:sample';
-        $lockName = $this->helperService->getLockName($cronName);
-
-        self::assertSame(self::LOCK_PREFIX . $cronName, $lockName);
+        self::assertSame(self::LOCK_PREFIX . 'app:cron:sample', $this->createHelperService()->getLockName('app:cron:sample'));
     }
 
     public function testLockCommand(): void
     {
-        /** @var SharedLockInterface|MockObject $lock */
-        $lock = $this->createMock(SharedLockInterface::class);
-        $lock->expects(self::once())
-             ->method('acquire')
-             ->willReturn(true)
-        ;
+        $runningInstance = $this->createHelperService();
 
-        $this->lockMock
-            ->expects(self::once())
-            ->method('createLock')
-            ->with($this->helperService->getLockName('app:test'))
-            ->willReturn($lock)
-        ;
-
-        self::assertTrue($this->helperService->lockCommand('app:test'));
+        self::assertTrue($runningInstance->lockCommand('app:test'));
+        self::assertFalse($this->createHelperService()->lockCommand('app:test'));
+        self::assertTrue($this->createHelperService()->lockCommand('app:other'));
+        self::assertTrue(new CronCommandHelperService($this->lockFactory, 'other_')->lockCommand('app:test'));
     }
 
     public function testReleaseCommand(): void
     {
-        /** @var SharedLockInterface|MockObject $lock */
-        $lock = $this->createMock(SharedLockInterface::class);
-        $lock->expects(self::once())
-             ->method('acquire')
-             ->willReturn(true)
-        ;
-        $lock->expects(self::once())
-             ->method('release')
-        ;
+        $runningInstance = $this->createHelperService();
+        $runningInstance->releaseCommand();
+        self::assertTrue($runningInstance->lockCommand('app:test'));
 
-        $this->lockMock
-            ->expects(self::once())
-            ->method('createLock')
-            ->with($this->helperService->getLockName('app:test'))
-            ->willReturn($lock)
-        ;
+        $runningInstance->releaseCommand();
 
-        $this->helperService->releaseCommand();
+        self::assertTrue($this->createHelperService()->lockCommand('app:test'));
+    }
 
-        $this->helperService->lockCommand('app:test');
-
-        $this->helperService->releaseCommand();
+    private function createHelperService(): CronCommandHelperService
+    {
+        return new CronCommandHelperService($this->lockFactory, self::LOCK_PREFIX);
     }
 }

@@ -1,0 +1,11 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use MH1\CronBundle\Tests\Functional\TestKernel;
+use Symfony\Bundle\FrameworkBundle\Console\Application;
+
+require \dirname(__DIR__, 3) . '/vendor/autoload.php';
+
+exit(new Application(new TestKernel('test', true))->run());

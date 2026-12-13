@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 namespace MH1\CronBundle\Service;
@@ -6,81 +7,143 @@ namespace MH1\CronBundle\Service;
 use Cron\CronExpression;
 use DateTimeInterface;
 use Doctrine\ORM\EntityManagerInterface;
-use Exception;
 use MH1\CronBundle\Entity\Mh1CronJob;
 use MH1\CronBundle\Entity\Mh1CronJobReport;
-use MH1\CronBundle\Helper\DateTimeHelper;
-use MH1\CronBundle\Model\CronJobInterface;
 use MH1\CronBundle\Repository\Mh1CronJobReportRepository;
 use MH1\CronBundle\Repository\Mh1CronJobRepository;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
+use Symfony\Component\Clock\ClockInterface;
+use Symfony\Component\Lock\Exception\ExceptionInterface as LockException;
+use Symfony\Component\Lock\LockFactory;
 
-class DoctrineCronJobService extends AbstractCronJobService
+final class DoctrineCronJobService extends AbstractCronJobService
 {
-    /**
-     * @var EntityManagerInterface
-     */
-    private $entityManager;
-
-    /**
-     * @inheritDoc
-     */
     public function __construct(
         CronJobLogServiceInterface $cronJobLogService,
-        EntityManagerInterface     $entityManager,
-        string                     $consolePath,
-        int                        $checkInterval,
-        ?string                    $executionTimeZone = null,
-        ?string                    $phpExecutablePath = null
+        private readonly EntityManagerInterface $entityManager,
+        ClockInterface $clock,
+        private readonly CronCommandHelperServiceInterface $commandHelperService,
+        private readonly LockFactory $lockFactory,
+        string $consolePath,
+        int $checkInterval,
+        ?string $executionTimeZone = null,
+        ?string $phpExecutablePath = null,
+        private readonly LoggerInterface $logger = new NullLogger(),
     ) {
-        $this->entityManager = $entityManager;
-        parent::__construct($cronJobLogService, $consolePath, $checkInterval, $executionTimeZone, $phpExecutablePath);
+        parent::__construct($cronJobLogService, $clock, $consolePath, $checkInterval, $executionTimeZone, $phpExecutablePath);
     }
 
     /**
-     * @inheritDoc
+     * @return list<Mh1CronJob>
      */
+    #[\Override]
     public function getEnabledJobs(): array
     {
         /** @var Mh1CronJobRepository $repository */
         $repository = $this->entityManager->getRepository(Mh1CronJob::class);
+
         return $repository->findEnabledJobs();
     }
 
     /**
-     * @param CronJobInterface       $job
-     * @param DateTimeInterface|null $dateTime
+     * The due jobs, plus each executeStalled job whose schedule had a slot between the end of its last run (the one
+     * that started last) and the given time.
      *
-     * @return bool
-     * @throws Exception
+     * A run without end time counts as running while its command holds the lock. With the lock free, the service
+     * waits once for the runner to record the end; a report still open after that belongs to a killed run, and the
+     * job is judged by its latest recorded end time, or not started without one. Commands that do not extend
+     * AbstractCronCommand take no lock, so their open runs count as killed.
+     *
+     * @return list<Mh1CronJob>
      */
-    protected function shouldJobRun(CronJobInterface $job, ?DateTimeInterface $dateTime = null): bool
+    #[\Override]
+    public function getScheduledJobs(?DateTimeInterface $scheduleDateTime = null): array
     {
-        $dateTime = $dateTime ?? DateTimeHelper::getUTCDateTime();
-
-        if (parent::shouldJobRun($job, $dateTime)) {
-            return true;
-        }
-
-        // job should be an entity and configured as execute on stalled
-        if (!($job instanceof Mh1CronJob && $job->isExecuteStalled())) {
-            return false;
-        }
-
+        $scheduleDateTime ??= $this->clock->now();
         /** @var Mh1CronJobReportRepository $reportRepository */
         $reportRepository = $this->entityManager->getRepository(Mh1CronJobReport::class);
 
-        // get the last execution of the cronjob
-        $lastExecution = $reportRepository->findLastExecutionByJob($job);
+        $jobs = $this->getEnabledJobs();
+        $scheduled = [];
+        $openReports = [];
+        foreach ($jobs as $index => $job) {
+            if ($this->shouldJobRun($job, $scheduleDateTime)) {
+                $scheduled[$index] = true;
+                continue;
+            }
 
-        // if no last execution or no last finished execution found
-        if ($lastExecution === null || $lastExecution->getEndTime() === null) {
-            return false;
+            $lastExecution = $job->isExecuteStalled() ? $reportRepository->findLastExecutionByJob($job) : null;
+            if ($lastExecution === null) {
+                continue;
+            }
+
+            $lastEndTime = $lastExecution->getEndTime();
+            if ($lastEndTime !== null) {
+                $scheduled[$index] = $this->scheduleHadARunBetween($job, $lastEndTime, $scheduleDateTime);
+            } elseif (!$this->isCommandLocked($job)) {
+                $openReports[$index] = $lastExecution;
+            }
         }
 
-        $cron = new CronExpression($job->getSchedule());
-        $nextRunDate = $cron->getNextRunDate($lastExecution->getEndTime(), 0, false, $this->executionTimeZone);
+        if ($openReports !== []) {
+            $this->refreshOnceTheEndsAreRecorded($openReports);
+        }
 
-        // check if the next runtime is before the current checking time
-        return $nextRunDate <= $dateTime;
+        foreach ($openReports as $index => $report) {
+            $lastEndTime = $report->getEndTime() ?? $reportRepository->findLastFinishedExecutionByJob($jobs[$index])?->getEndTime();
+            $scheduled[$index] = $lastEndTime !== null && $this->scheduleHadARunBetween($jobs[$index], $lastEndTime, $scheduleDateTime);
+        }
+
+        return array_values(array_filter($jobs, static fn (int $index): bool => $scheduled[$index] ?? false, \ARRAY_FILTER_USE_KEY));
+    }
+
+    private function scheduleHadARunBetween(Mh1CronJob $job, DateTimeInterface $endTime, DateTimeInterface $dateTime): bool
+    {
+        $cron = new CronExpression($job->getSchedule());
+
+        return $cron->getNextRunDate($endTime, 0, false, $this->executionTimeZone) <= $dateTime;
+    }
+
+    /**
+     * Checks the lock that AbstractCronCommand::execute() takes. autoRelease is off, so the destructor does not
+     * call a failing store again outside the try.
+     */
+    private function isCommandLocked(Mh1CronJob $job): bool
+    {
+        $lockName = $this->commandHelperService->getLockName($job->getCommand());
+        $lock = $this->lockFactory->createLock($lockName, autoRelease: false);
+        try {
+            if (!$lock->acquire()) {
+                return true;
+            }
+
+            $lock->release();
+        } catch (LockException $exception) {
+            $this->logger->error('The lock store failed, so the cron job {command} is not started as a stalled job', [
+                'job' => $job->getId()->toString(),
+                'command' => $job->getCommand(),
+                'lock' => $lockName,
+                'exception' => $exception,
+            ]);
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Sleeps two check intervals, up to one until the runner's next check of its processes and one for writing the
+     * end, then refreshes the reports: a query would return the instances the entity manager already holds.
+     *
+     * @param array<Mh1CronJobReport> $reports
+     */
+    private function refreshOnceTheEndsAreRecorded(array $reports): void
+    {
+        $this->clock->sleep(2 * $this->checkInterval / 1_000_000);
+        foreach ($reports as $report) {
+            $this->entityManager->refresh($report);
+        }
     }
 }

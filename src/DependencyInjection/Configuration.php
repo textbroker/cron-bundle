@@ -1,49 +1,27 @@
 <?php
+
 declare(strict_types=1);
 
 namespace MH1\CronBundle\DependencyInjection;
 
-use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
-use Symfony\Component\Config\Definition\Builder\BooleanNodeDefinition;
-use Symfony\Component\Config\Definition\Builder\ScalarNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\ConfigurationInterface;
 
-class Configuration implements ConfigurationInterface
+final class Configuration implements ConfigurationInterface
 {
-    /**
-     * @inheritDoc
-     */
+    #[\Override]
     public function getConfigTreeBuilder(): TreeBuilder
     {
         $treeBuilder = new TreeBuilder('mh1_cron');
-
-        $cronjobServiceClassNode = new ScalarNodeDefinition('service');
-        $cronjobServiceClassNode->defaultNull();
-
-        $cronjobLogServiceClassNode = new ScalarNodeDefinition('log_service');
-        $cronjobLogServiceClassNode->defaultNull();
-
-        $cronjobCheckIntervalNode = new ScalarNodeDefinition('check_interval');
-        $cronjobCheckIntervalNode->defaultValue(1000);
-
-        $cronjobExecutionTimeZoneNode = new ScalarNodeDefinition('execution_time_zone');
-        $cronjobExecutionTimeZoneNode->defaultNull();
-
-        $cronjobPhpExecutablePathNode = new ScalarNodeDefinition('php_executable_path');
-        $cronjobPhpExecutablePathNode->defaultNull();
-
-        $cronjobLockPrefixNode = new ScalarNodeDefinition('lock_prefix');
-        $cronjobLockPrefixNode->defaultValue('');
-
-        /** @var ArrayNodeDefinition $rootNode */
-        $rootNode = $treeBuilder->getRootNode();
-        $rootNode->append($cronjobServiceClassNode);
-        $rootNode->append($cronjobLogServiceClassNode);
-        $rootNode->append($cronjobCheckIntervalNode);
-        $rootNode->append($cronjobExecutionTimeZoneNode);
-        $rootNode->append($cronjobLockPrefixNode);
-        $rootNode->append($cronjobPhpExecutablePathNode);
+        $treeBuilder->getRootNode()
+            ->children()
+                ->scalarNode('service')->defaultNull()->end()
+                ->scalarNode('log_service')->defaultNull()->end()
+                ->scalarNode('check_interval')->defaultValue(1000)->end()
+                ->scalarNode('execution_time_zone')->defaultNull()->end()
+                ->scalarNode('lock_prefix')->defaultValue('')->end()
+                ->scalarNode('php_executable_path')->defaultNull()->end()
+            ->end();
 
         return $treeBuilder;
     }
