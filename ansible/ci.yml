@@ -12,7 +12,6 @@
     composer_install_dir: "{{ project_dir }}"
     php_version: "8.5"
     composer: "php{{ php_version }} \"$(command -v composer)\""
-    # our applications run 7.4; Symfony packages required only indirectly would otherwise install as 8.x
     symfony_version: "7.4"
 
   roles:
@@ -57,7 +56,7 @@
       tags:
         - dev-dependencies
 
-    # update, not install: master builds do not clean the workspace, so an earlier build's composer.lock would pin old versions
+    # master builds do not clean the workspace, so an earlier build's composer.lock would pin old versions
     - name: "install dev dependencies"
       composer:
         command: update
@@ -75,6 +74,7 @@
       tags:
         - dev-dependencies
 
+    # Symfony packages required only indirectly would otherwise install as 8.x
     - name: "move every Symfony package to {{ symfony_version }}"
       shell: >-
         {{ composer }} update --with-all-dependencies --no-interaction --no-progress
